@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Культурный Челябинск — 2027 | Интерактивная карта</title>
+
+  <!-- Yandex Maps API -->
+  <script src="https://api-maps.yandex.ru/2.1/?apikey=&lang=ru_RU" type="text/javascript"></script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <a href="/" class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M16 4C9.4 4 4 9.4 4 16C4 22.6 9.4 28 16 28C21.5 28 26 23.5 26 18C26 13.6 22.4 10 18 10C14.7 10 12 12.7 12 16C12 18.2 13.8 20 16 20C17.7 20 19 18.7 19 17" stroke="#292727" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+        <div>
+          <div class="brand-text">Культурный Челябинск</div>
+          <div class="brand-sub">Культурная столица · 2027</div>
+        </div>
+      </a>
+
+      <nav class="nav-tabs" aria-label="Разделы приложения">
+        <button class="nav-tab active" data-nav="map">Карта</button>
+        <button class="nav-tab" data-nav="afisha">Афиша</button>
+        <button class="nav-tab" data-nav="routes">Маршруты</button>
+        <button class="nav-tab" data-nav="favorites">Избранное</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <!-- Not logged in -->
+        <div id="authButtons" style="display: flex; gap: 12px;">
+          <button class="btn-secondary" id="btnLogin">Войти</button>
+          <button class="btn-primary" id="btnRegister">Регистрация</button>
+        </div>
+
+        <!-- Logged in -->
+        <div id="userMenu" style="display: none; align-items: center; gap: 12px;">
+          <button class="btn-primary" id="btnAddPlace">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 21s-6-5.4-6-10a6 6 0 1 1 12 0c0 4.6-6 10-6 10z"></path>
+              <circle cx="12" cy="11" r="2"></circle>
+            </svg>
+            Добавить метку
+          </button>
+          <div class="user-dropdown">
+            <button class="user-avatar" id="userAvatarBtn">
+              <span id="userName">User</span>
+            </button>
+            <div class="user-dropdown-menu" id="userDropdownMenu">
+              <a href="#" class="dropdown-item" data-nav="my-places">Мои метки</a>
+              <a href="#" class="dropdown-item" id="btnLogout">Выйти</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+          </svg>
+          <input type="text" class="search-input" id="searchInput" placeholder="Поиск по местам и событиям...">
+        </div>
+
+        <div class="filter-row" role="group" aria-label="Фильтр мест">
+          <button class="filter-pill active" data-filter="all">Все</button>
+          <button class="filter-pill" data-filter="theatre">Театр</button>
+          <button class="filter-pill" data-filter="family">Семья</button>
+          <button class="filter-pill" data-filter="walk">Прогулка</button>
+        </div>
+
+        <div class="section-label">Точки на карте · <span id="placesCount">0</span></div>
+
+        <div class="place-list" id="placeList">
+          <!-- Populated by JavaScript -->
+        </div>
+
+        <!-- Monthly Cultural Cluster Teaser -->
+        <div class="route-teaser">
+          <div class="route-teaser-head">
+            <span class="route-teaser-badge">Маршрут месяца</span>
+          </div>
+          <div class="route-teaser-title">Молодая семья с ребёнком</div>
+          <div class="route-teaser-meta">Выходной 3–4 ч · Бесплатно / до 500 ₽</div>
+          <button class="btn-route-open" id="btnOpenRoute">
+            <span>Открыть матрицу маршрута</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+              <polyline points="12 5 19 12 12 19"></polyline>
+            </svg>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Interactive Map Stage -->
+      <section class="map-stage" id="mapStage" aria-label="Интерактивная карта Челябинска">
+        <!-- Top Map Controls -->
+        <div class="map-topbar">
+          <div class="layer-switcher" role="tablist" aria-label="Слой времени">
+            <button class="layer-btn active-today" id="btnLayerToday" role="tab" aria-selected="true">Сегодня · 2027</button>
+            <button class="layer-btn" id="btnLayerHistory" role="tab" aria-selected="false">Что было раньше</button>
+          </div>
+
+          <div class="map-tools">
+            <button class="map-tool-btn" id="btnPinMode" title="Поставить метку на карте">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 21s-6-5.4-6-10a6 6 0 1 1 12 0c0 4.6-6 10-6 10z"></path>
+                <circle cx="12" cy="11" r="2"></circle>
+              </svg>
+              Поставить метку
+            </button>
+          </div>
+        </div>
+
+        <!-- Map Container -->
+        <div id="map"></div>
+
+        <!-- Floating Two-Layer Place Card -->
+        <article class="floating-card" id="floatingCard" style="display: none;">
+          <div class="card-tabs" role="tablist">
+            <button class="card-tab active-today" id="cardTabToday" role="tab" aria-selected="true">Сегодня</button>
+            <button class="card-tab" id="cardTabHistory" role="tab" aria-selected="false">Что было раньше</button>
+          </div>
+
+          <div class="card-photo-wrap">
+            <img class="card-photo" id="cardPhoto" alt="" hidden>
+            <span class="card-era-badge" id="cardEraBadge">2027</span>
+          </div>
+
+          <h2 class="card-title" id="cardTitle">Место</h2>
+          <div class="card-address" id="cardAddress">Адрес</div>
+          <p class="card-desc" id="cardDesc">Описание</p>
+
+          <button class="card-action" id="cardActionBtn">Читать дальше</button>
+        </article>
+
+        <!-- Route Drawer -->
+        <aside class="route-drawer" id="routeDrawer" aria-label="Матрица культурного маршрута">
+          <div class="drawer-head">
+            <h3 class="drawer-title">Культурный маршрут</h3>
+            <button class="icon-close" id="btnCloseRoute" aria-label="Закрыть">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+
+          <div>
+            <div class="route-group-label">Для кого:</div>
+            <div class="route-pills" id="audiencePills">
+              <button class="route-pill active" data-audience="family">Семья с детьми</button>
+              <button class="route-pill" data-audience="couple">Пара</button>
+              <button class="route-pill" data-audience="solo">Один</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="route-group-label">Бюджет:</div>
+            <div class="route-pills" id="budgetPills">
+              <button class="route-pill active" data-budget="free">Бесплатно</button>
+              <button class="route-pill" data-budget="500">До 500 ₽</button>
+            </div>
+          </div>
+
+          <div class="route-stops" id="routeStops">
+            <!-- Populated by JavaScript -->
+          </div>
+        </aside>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Submit Event -->
+  <div class="modal-backdrop" id="submitModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 class="modal-title" id="modalTitle">Предложить событие</h2>
+        <button class="modal-close" id="btnCloseModal" aria-label="Закрыть">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <p class="modal-sub">
+        Добавьте событие или культурный объект. Редакция проверит заявку, привяжет координаты и дополнит исторический слой.
+      </p>
+      <form class="form-stack" id="submitForm">
+        <input type="text" class="form-field" id="inputTitle" placeholder="Название события или места" required>
+        <input type="text" class="form-field" id="inputAddress" placeholder="Адрес (геокодируется автоматически)" required>
+        <textarea class="form-field" id="inputDesc" placeholder="Краткое описание и дата проведения" required></textarea>
+        <button type="submit" class="btn-submit">Отправить на проверку</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">Заявка отправлена в редакцию и отмечена на карте</div>
+
+  <!-- Afisha Page -->
+  <div class="page-view" id="afishaPage" style="display: none;">
+    <div class="page-container">
+      <div class="page-header">
+        <h1 class="page-title">Культурная афиша</h1>
+        <p class="page-subtitle">Открывай события, места и новые впечатления Челябинска</p>
+      </div>
+
+      <div class="afisha-controls">
+        <div class="month-selector">
+          <button class="month-nav-btn" aria-label="Предыдущий месяц">‹</button>
+          <span class="month-label">Октябрь 2027</span>
+          <button class="month-nav-btn" aria-label="Следующий месяц">›</button>
+        </div>
+
+        <div class="filter-row">
+          <button class="filter-pill active" data-category="all">Все</button>
+          <button class="filter-pill" data-category="theatre">Театр</button>
+          <button class="filter-pill" data-category="exhibitions">Выставки</button>
+          <button class="filter-pill" data-category="music">Музыка</button>
+          <button class="filter-pill" data-category="festivals">Фестивали</button>
+          <button class="filter-pill" data-category="workshops">Мастер-классы</button>
+          <button class="filter-pill" data-category="tours">Экскурсии</button>
+        </div>
+      </div>
+
+      <div class="events-grid" id="eventsGrid">
+        <!-- Events populated by JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Routes Page -->
+  <div class="page-view" id="routesPage" style="display: none;">
+    <div class="page-container">
+      <div class="page-header">
+        <h1 class="page-title">Культурные маршруты</h1>
+        <p class="page-subtitle">Подборки мест и событий для твоего идеального дня в городе</p>
+      </div>
+
+      <div class="route-categories-grid">
+        <div class="route-category-card" data-audience="family">
+          <div class="route-category-icon">👨‍👩‍👧‍👦</div>
+          <h3 class="route-category-title">Семьям с детьми</h3>
+          <p class="route-category-desc">Интерактивные мероприятия, творческие мастерские, музеи с практическими занятиями и семейные культурные события.</p>
+        </div>
+
+        <div class="route-category-card" data-audience="couple">
+          <div class="route-category-icon">💑</div>
+          <h3 class="route-category-title">Для двоих</h3>
+          <p class="route-category-desc">Театр, выставки, концерты и культурные прогулки для романтичного времяпрепровождения.</p>
+        </div>
+
+        <div class="route-category-card" data-audience="seniors">
+          <div class="route-category-icon">👴👵</div>
+          <h3 class="route-category-title">Для старшего поколения</h3>
+          <p class="route-category-desc">Музеи, экскурсии с гидом, концерты и доступные культурные мероприятия.</p>
+        </div>
+
+        <div class="route-category-card" data-audience="solo">
+          <div class="route-category-icon">🚶</div>
+          <h3 class="route-category-title">Для себя</h3>
+          <p class="route-category-desc">Интересные городские локации, выставки, самостоятельное культурное исследование и новые впечатления.</p>
+        </div>
+      </div>
+
+      <div class="route-preview-section">
+        <div class="section-label">ПРИМЕР МАРШРУТА</div>
+        <div class="route-preview-card">
+          <div class="route-preview-info">
+            <h2 class="route-preview-title">Романтика городских огней</h2>
+            <span class="route-audience-badge">Для двоих</span>
+
+            <div class="route-meta-row">
+              <div class="route-meta-item">
+                <span class="meta-label">Продолжительность</span>
+                <span class="meta-value">2–3 ч</span>
+              </div>
+              <div class="route-meta-item">
+                <span class="meta-label">Остановок</span>
+                <span class="meta-value">5 площадок</span>
+              </div>
+              <div class="route-meta-item">
+                <span class="meta-label">Бюджет</span>
+                <span class="meta-value">≈ 500 ₽</span>
+              </div>
+            </div>
+
+            <p class="route-preview-desc">Прогулка по самым атмосферным местам Челябинска: от Кировки до театра. Проведите вечер в культурном центре города, посетите выставку и завершите его в камерном театре.</p>
+
+            <button class="card-action">Открыть маршрут на карте →</button>
+          </div>
+
+          <div class="route-stops-preview">
+            <div class="route-stop">
+              <span class="route-stop-num">1</span>
+              <div>
+                <div class="route-stop-title">Кировка</div>
+                <div class="route-stop-sub">Начало прогулки с главной пешеходной улицы</div>
+              </div>
+            </div>
+            <div class="route-stop">
+              <span class="route-stop-num">2</span>
+              <div>
+                <div class="route-stop-title">Площадь Революции</div>
+                <div class="route-stop-sub">Исторический центр с памятниками архитектуры</div>
+              </div>
+            </div>
+            <div class="route-stop">
+              <span class="route-stop-num">3</span>
+              <div>
+                <div class="route-stop-title">Набережная</div>
+                <div class="route-stop-sub">Прогулка вдоль реки на закате</div>
+              </div>
+            </div>
+            <div class="route-stop">
+              <span class="route-stop-num">4</span>
+              <div>
+                <div class="route-stop-title">Парк Гагарина</div>
+                <div class="route-stop-sub">Вечерние огни и атмосфера</div>
+              </div>
+            </div>
+            <div class="route-stop">
+              <span class="route-stop-num">5</span>
+              <div>
+                <div class="route-stop-title">Театр драмы</div>
+                <div class="route-stop-sub">Завершение вечера спектаклем</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Favorites Page -->
+  <div class="page-view" id="favoritesPage" style="display: none;">
+    <div class="page-container">
+      <div class="page-header">
+        <h1 class="page-title">Избранное</h1>
+        <p class="page-subtitle">Места и события, которые вы сохранили</p>
+      </div>
+
+      <div class="favorites-empty" id="favoritesEmpty">
+        <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="color: var(--ink-muted); margin-bottom: 16px;">
+          <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+        </svg>
+        <h3 style="font-size: 18px; font-weight: 700; margin-bottom: 8px; color: var(--ink-primary);">Пока ничего не добавлено</h3>
+        <p style="font-size: 14px; color: var(--ink-muted); max-width: 400px; margin: 0 auto 24px;">Сохраняйте интересные места и события, чтобы они всегда были под рукой</p>
+        <button class="btn-primary" onclick="navigateTo('map')">Перейти к карте</button>
+      </div>
+
+      <div class="favorites-grid" id="favoritesGrid" style="display: none;">
+        <!-- Favorites populated by JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Yandex Maps script -->
+
+  <!-- Login Modal -->
+  <div class="modal-backdrop" id="loginModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 class="modal-title">Вход</h2>
+        <button class="modal-close" onclick="closeAuthModal('loginModal')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <p class="modal-sub">Войдите в свой аккаунт, чтобы добавлять собственные метки</p>
+      <form class="form-stack" id="loginForm">
+        <input type="email" class="form-field" id="loginEmail" placeholder="Email" required>
+        <input type="password" class="form-field" id="loginPassword" placeholder="Пароль" required>
+        <div class="form-error" id="loginError"></div>
+        <button type="submit" class="btn-submit">Войти</button>
+      </form>
+      <p style="margin-top: 16px; text-align: center; font-size: 14px; color: var(--ink-muted);">
+        Нет аккаунта? <a href="#" onclick="switchToRegister(); return false;" style="color: var(--tab-today); text-decoration: none; font-weight: 600;">Зарегистрируйтесь</a>
+      </p>
+    </div>
+  </div>
+
+  <!-- Register Modal -->
+  <div class="modal-backdrop" id="registerModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 class="modal-title">Регистрация</h2>
+        <button class="modal-close" onclick="closeAuthModal('registerModal')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <p class="modal-sub">Создайте аккаунт, чтобы добавлять свои метки на карту</p>
+      <form class="form-stack" id="registerForm">
+        <input type="text" class="form-field" id="registerName" placeholder="Ваше имя" required>
+        <input type="email" class="form-field" id="registerEmail" placeholder="Email" required>
+        <input type="password" class="form-field" id="registerPassword" placeholder="Пароль (минимум 6 символов)" required>
+        <div class="form-error" id="registerError"></div>
+        <button type="submit" class="btn-submit">Зарегистрироваться</button>
+      </form>
+      <p style="margin-top: 16px; text-align: center; font-size: 14px; color: var(--ink-muted);">
+        Уже есть аккаунт? <a href="#" onclick="switchToLogin(); return false;" style="color: var(--tab-today); text-decoration: none; font-weight: 600;">Войдите</a>
+      </p>
+    </div>
+  </div>
+
+  <!-- Add/Edit Place Modal -->
+  <div class="modal-backdrop" id="placeModal">
+    <div class="modal-card" style="width: 540px;">
+      <div class="modal-head">
+        <h2 class="modal-title" id="placeModalTitle">Добавить метку</h2>
+        <button class="modal-close" onclick="closePlaceModal()">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <p class="modal-sub" id="coordsHint">💡 Кликните на карту, чтобы выбрать координаты, или введите их вручную</p>
+      <form class="form-stack" id="placeForm">
+        <input type="text" class="form-field" id="placeTitle" placeholder="Название места" required>
+        <input type="text" class="form-field" id="placeShortTitle" placeholder="Короткое название" required>
+        <input type="text" class="form-field" id="placeAddress" placeholder="Адрес" required>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+          <input type="number" step="0.000001" class="form-field" id="placeLat" placeholder="Широта (например, 55.1644)" required>
+          <input type="number" step="0.000001" class="form-field" id="placeLon" placeholder="Долгота (например, 61.4026)" required>
+        </div>
+
+        <select class="form-field" id="placeCategory" required>
+          <option value="">Выберите категорию</option>
+          <option value="theatre">Театр</option>
+          <option value="family">Для семьи</option>
+          <option value="walk">Прогулка</option>
+          <option value="museum">Музей</option>
+          <option value="park">Парк</option>
+          <option value="restaurant">Кафе/Ресторан</option>
+          <option value="other">Другое</option>
+        </select>
+
+        <textarea class="form-field" id="placeDescToday" placeholder="Описание (современность)" rows="3"></textarea>
+        <textarea class="form-field" id="placeDescHistory" placeholder="Описание (история)" rows="3"></textarea>
+
+        <label style="display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-primary);">
+          <input type="checkbox" id="placeIsPublic" style="width: auto;">
+          <span>Сделать метку публичной (видна всем пользователям)</span>
+        </label>
+
+        <label class="form-file-label">Фото для современного слоя (необязательно)
+          <input type="file" accept="image/*" class="form-field" id="placeImageToday">
+        </label>
+        <label class="form-file-label">Фото для слоя «Что было раньше» (необязательно)
+          <input type="file" accept="image/*" class="form-field" id="placeImageHistory">
+        </label>
+
+        <div class="form-error" id="placeError"></div>
+        <button type="submit" class="btn-submit" id="placeSubmitBtn">Добавить метку</button>
+
+        <button type="button" class="btn-secondary" id="placeDeleteBtn" style="display: none; margin-top: 8px;" onclick="deletePlaceConfirm()">Удалить метку</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- My Places Page -->
+  <div class="page-view" id="myPlacesPage" style="display: none;">
+    <div class="page-container">
+      <div class="page-header">
+        <h1 class="page-title">Мои метки</h1>
+        <p class="page-subtitle">Места, которые вы добавили на карту</p>
+      </div>
+
+      <div class="my-places-empty" id="myPlacesEmpty">
+        <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="color: var(--ink-muted); margin-bottom: 16px;">
+          <path d="M12 21s-6-5.4-6-10a6 6 0 1 1 12 0c0 4.6-6 10-6 10z"></path>
+          <circle cx="12" cy="11" r="2"></circle>
+        </svg>
+        <h3 style="font-size: 18px; font-weight: 700; margin-bottom: 8px; color: var(--ink-primary);">У вас пока нет меток</h3>
+        <p style="font-size: 14px; color: var(--ink-muted); max-width: 400px; margin: 0 auto 24px;">Добавьте свои любимые места на карту Челябинска</p>
+        <button class="btn-primary" onclick="openPlaceModal()">Добавить метку</button>
+      </div>
+
+      <div class="my-places-grid" id="myPlacesGrid" style="display: none;">
+        <!-- My places populated by JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Load as ES6 modules -->
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

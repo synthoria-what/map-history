@@ -1,0 +1,8 @@
+/node_modules
+.env
+*.txt
+test-coordinates.html
+*.db
+cultural-chelyabinsk.html
+reference.html
+*.md
