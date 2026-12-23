@@ -10,7 +10,7 @@ import {
   Drawer, Menu, MenuItem, TextField,
 } from '@mui/material';
 import {
-  Bell, ChevronDown, Church, House, Inbox, LogOut, Menu as MenuIcon,
+  Bell, ChevronDown, House, Inbox, LogOut, Menu as MenuIcon,
   Search, Settings, UserRound, X,
 } from 'lucide-react';
 import { getAdminApiBase } from '../lib/adminConfig';
@@ -96,7 +96,8 @@ function Navigation({ close }: { close?: () => void }) {
   return (
     <nav className="adm-nav" aria-label="Разделы панели">
       <Link to={base} className="adm-brand" onClick={close}>
-        <Church size={48} strokeWidth={1.5} /><span>Культурный<br />Челябинск</span>
+        <img src={`${import.meta.env.BASE_URL}images/project-logo.jpg`} alt="" />
+        <span>Культурный<br />Челябинск</span>
       </Link>
       {close && <button className="adm-close" aria-label="Закрыть меню" onClick={close}><X /></button>}
       <NavLink end to={base} onClick={close}><House />Обзор</NavLink>

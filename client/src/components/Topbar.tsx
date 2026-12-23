@@ -118,7 +118,7 @@ export const Topbar = memo(function Topbar() {
         >
           <span className="brand-logo-box" aria-hidden="true">
             <img
-              src={`${import.meta.env.BASE_URL}images/logo.webp`}
+              src={`${import.meta.env.BASE_URL}images/project-logo.jpg`}
               alt=""
               width={32}
               height={32}
