@@ -19,13 +19,7 @@ import { useApp } from '@/context';
 import { api } from '@/api';
 import { showToast } from '@/utils';
 import { prefetchMapPage } from '@/lib/prefetch';
-
-// The server injects <meta name="admin-path"> into index.html when
-// ADMIN_PATH_SECRET is set; falls back to plain /admin in dev.
-function getAdminPath(): string {
-  const meta = document.querySelector('meta[name="admin-path"]');
-  return meta?.getAttribute('content') || '/admin';
-}
+import { fetchStaffAdminEntry } from '@/lib/adminConfig';
 
 const NAV_ITEMS = [
   { id: 'home', path: '/', label: 'Главная', icon: Home },
@@ -95,6 +89,21 @@ export const Topbar = memo(function Topbar() {
   };
 
   const isStaff = user?.role === 'admin' || user?.role === 'moderator';
+  const [staffAdminPath, setStaffAdminPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isStaff) {
+      setStaffAdminPath(null);
+      return;
+    }
+    let active = true;
+    void fetchStaffAdminEntry().then((cfg) => {
+      if (active && cfg) setStaffAdminPath(cfg.path);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isStaff]);
 
   return (
     <header className="site-header-wrap">
@@ -211,9 +220,9 @@ export const Topbar = memo(function Topbar() {
                       <Heart className="size-4 text-accent" aria-hidden="true" />
                       <span>Избранное</span>
                     </button>
-                    {isStaff && (
+                    {isStaff && staffAdminPath && (
                       <a
-                        href={getAdminPath()}
+                        href={staffAdminPath}
                         className="dropdown-item"
                         onClick={() => setUserMenuOpen(false)}
                       >

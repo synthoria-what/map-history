@@ -1,91 +1,125 @@
 import { Admin, Resource } from 'react-admin';
 import polyglotI18nProvider from 'ra-i18n-polyglot';
+import baseRussianMessages from 'ra-language-russian';
+import { CalendarDays, Inbox, MapPin, Route as RouteIcon, Users } from 'lucide-react';
 import './admin.css';
 import { authProvider } from './authProvider';
 import { dataProvider } from './dataProvider';
-import { UserList, UserEdit } from './resources/Users';
-import { PlaceList, PlaceEdit, PlaceShow } from './resources/Places';
+import { UserList, UserCreate, UserEdit } from './resources/Users';
+import { PlaceList, PlaceCreate, PlaceEdit, PlaceShow } from './resources/Places';
 import { QueueList, QueueShow } from './resources/Queue';
+import { AfishaList, AfishaCreate, AfishaEdit } from './resources/Afisha';
+import { RouteList, RouteCreate, RouteEdit } from './resources/Routes';
 import { adminTheme } from './theme';
+import { AdminLayout } from './AdminLayout';
+import { Dashboard } from './Dashboard';
 
-// Russian interface for everything react-admin renders by default
+const QueueIcon = () => <Inbox size={19} />;
+const PlacesIcon = () => <MapPin size={19} />;
+const UsersIcon = () => <Users size={19} />;
+const AfishaIcon = () => <CalendarDays size={19} />;
+const RoutesIcon = () => <RouteIcon size={19} />;
+
+const baseRa = (baseRussianMessages as unknown as { ra?: Record<string, Record<string, unknown>> }).ra ?? {};
+
+// Полная русская локализация поверх ra-language-russian + все ключи react-admin 4.16
+// (включая ra.page.empty, ra.page.invite, ra.notification.*, ra.validation.*).
 const russianMessages = {
-  // Названия ресурсов: иначе в заголовках страниц показывалось «Moderator/places»
+  ...baseRussianMessages,
   resources: {
-    'moderator/queue': { name: 'Очередь на проверку |||| Очередь на проверку' },
-    'moderator/places': { name: 'Метка |||| Метки' },
-    'admin/users': { name: 'Пользователь |||| Пользователи' },
+    queue: { name: 'Очередь на проверку |||| Очередь на проверку' },
+    places: { name: 'Метка |||| Метки' },
+    users: { name: 'Пользователь |||| Пользователи' },
+    afisha: { name: 'Событие |||| Афиша' },
+    routes: { name: 'Маршрут |||| Маршруты' },
   },
   ra: {
+    ...baseRa,
     action: {
+      ...(baseRa.action ?? {}),
       add_filter: 'Добавить фильтр',
       add: 'Создать',
       back: 'Назад',
-      bulk_actions: 'Действия',
+      bulk_actions: 'Выбрано: %{smart_count}',
       cancel: 'Отмена',
+      clear_array_input: 'Очистить список',
       clear_input_value: 'Очистить значение',
       clone: 'Копировать',
       close: 'Закрыть',
+      close_menu: 'Свернуть меню',
       confirm: 'Подтвердить',
       create: 'Создать',
+      create_item: 'Создать %{item}',
       delete: 'Удалить',
       edit: 'Редактировать',
+      expand: 'Развернуть',
       export: 'Экспорт',
       list: 'Список',
+      move_down: 'Ниже',
+      move_up: 'Выше',
+      open: 'Открыть',
       open_menu: 'Открыть меню',
       refresh: 'Обновить',
       remove: 'Убрать',
+      remove_all_filters: 'Сбросить все фильтры',
       remove_filter: 'Убрать фильтр',
       save: 'Сохранить',
       search: 'Поиск',
       select_all: 'Выбрать все',
+      select_columns: 'Столбцы',
       select_row: 'Выбрать строку',
       show: 'Просмотр',
       sort: 'Сортировать',
+      toggle_theme: 'Сменить тему',
       undo: 'Отменить',
       unselect: 'Снять выделение',
       update: 'Обновить',
     },
-    boolean: { true: 'Да', false: 'Нет', null: '—' },
+    boolean: {
+      ...(baseRa.boolean ?? {}),
+      true: 'Да',
+      false: 'Нет',
+      null: '—',
+    },
     page: {
-      list: '%{name} — список',
-      edit: '%{name} #%{id}',
-      show: '%{name} #%{id}',
-      create: 'Создать %{name}',
+      ...(baseRa.page ?? {}),
+      create: 'Создать: %{name}',
       dashboard: 'Главная',
+      edit: '%{name} #%{id}',
+      empty: 'В разделе «%{name}» пока нет записей',
+      error: 'Что-то пошло не так',
+      invite: 'Хотите создать первую запись?',
+      list: '%{name}',
+      loading: 'Загрузка…',
+      not_found: 'Страница не найдена',
+      show: '%{name} #%{id}',
     },
     message: {
+      ...(baseRa.message ?? {}),
       about: 'О проекте',
       are_you_sure: 'Вы уверены?',
+      auth_error: 'Проверка учётных данных не удалась',
       bulk_delete_content:
         'Вы собираетесь удалить %{smart_count} запись |||| Вы собираетесь удалить %{smart_count} записей.',
-      bulk_delete_title: 'Удалить %{smart_count} записи |||| Удалить %{smart_count} записей',
+      bulk_delete_title: 'Удалить %{smart_count} запись |||| Удалить %{smart_count} записей',
+      bulk_update_content:
+        'Обновить %{smart_count} запись |||| Обновить %{smart_count} записей?',
+      bulk_update_title: 'Обновить %{smart_count} запись |||| Обновить %{smart_count} записей',
+      clear_array_input: 'Очистить весь список?',
       delete_content: 'Вы уверены, что хотите удалить эту запись?',
       delete_title: 'Удалить %{name} #%{id}',
-      error: 'Ошибка',
+      details: 'Подробности',
+      error: 'Произошла ошибка. Попробуйте обновить страницу.',
       invalid_form: 'Проверьте выделенные поля',
       loading: 'Загрузка…',
       no: 'Нет',
-      not_found: 'Не найдено',
-      notify_data_router_error:
-        'Вы отключены от API-сервера, переход к другой странице отменён.',
+      not_found: 'Запись не найдена',
       unsaved_changes:
-        'У вас есть несохранённые изменения. Если вы уйдёте сейчас, изменения будут потеряны.',
+        'Есть несохранённые изменения. Если уйти сейчас, они будут потеряны.',
       yes: 'Да',
-      auth_error: 'Проверка учётных данных не удалась',
-      http_error: 'Ошибка связи с сервером',
-      data_provider_error: 'Ошибка данных. Проверьте консоль.',
-      i18n_error: 'Не удалось загрузить язык',
-      cancelled: 'Отменено',
-      empty: 'Нет данных для отображения',
-      loading_page: 'Загрузка…',
-      more_info: 'Подробнее',
-      more_info_title: 'Ошибки при загрузке',
-      notification_updated: 'Уведомление обновлено',
-      page_error: 'Страница не найдена',
-      unauthorized: 'Нет прав для этого действия',
     },
     navigation: {
+      ...(baseRa.navigation ?? {}),
       no_results: 'Ничего не найдено',
       no_more_results: 'Страница %{page} вне диапазона. Вернитесь на предыдущую.',
       page_out_of_boundaries: 'Страница %{page} вне диапазона',
@@ -102,22 +136,56 @@ const russianMessages = {
       page_rows_per_page: 'Строк на странице:',
       skip_nav: 'Перейти к содержимому',
     },
+    notification: {
+      ...(baseRa.notification ?? {}),
+      updated: 'Запись обновлена |||| Обновлено записей: %{smart_count}',
+      created: 'Запись создана',
+      deleted: 'Запись удалена |||| Удалено записей: %{smart_count}',
+      bad_item: 'Некорректные данные',
+      item_doesnt_exist: 'Запись не найдена',
+      http_error: 'Ошибка связи с сервером',
+      data_provider_error: 'Ошибка загрузки данных',
+      i18n_error: 'Ошибка загрузки локализации',
+      canceled: 'Действие отменено',
+      logged_out: 'Сессия завершена, выполните вход повторно',
+      not_authorized: 'Нет прав для доступа к этому разделу',
+    },
+    validation: {
+      ...(baseRa.validation ?? {}),
+      required: 'Обязательное поле',
+      minLength: 'Минимум символов: %{min}',
+      maxLength: 'Максимум символов: %{max}',
+      minValue: 'Минимальное значение: %{min}',
+      maxValue: 'Максимальное значение: %{max}',
+      number: 'Должно быть числом',
+      email: 'Некорректный email',
+      oneOf: 'Должно быть одним из: %{options}',
+      regex: 'Неверный формат значения',
+    },
     input: {
-      file: { upload_several: 'Перетащите файлы сюда или нажмите, чтобы выбрать',
-             upload_single: 'Перетащите файл сюда или нажмите, чтобы выбрать' },
+      ...(baseRa.input ?? {}),
+      file: {
+        upload_several: 'Перетащите файлы сюда или нажмите, чтобы выбрать',
+        upload_single: 'Перетащите файл сюда или нажмите, чтобы выбрать',
+      },
       password: { toggle_visible: 'Показать пароль', toggle_hidden: 'Скрыть пароль' },
       rich_text: { sanitize_source: 'Убрать HTML', sanitize_content: 'Очистить HTML' },
       search: { clear: 'Очистить поиск' },
-      references: { all_missing: 'Все связанные записи не найдены' },
+      references: { all_missing: 'Связанные записи не найдены' },
     },
-    sort: { sort_by: 'Сортировать по %{field} %{order}', ASC: 'по возрастанию', DESC: 'по убыванию' },
+    sort: {
+      sort_by: 'Сортировать по %{field} %{order}',
+      ASC: 'по возрастанию',
+      DESC: 'по убыванию',
+    },
     auth: {
-      auth_check_error: 'Ошибка проверки входа, повторите вход.',
+      ...(baseRa.auth ?? {}),
+      auth_check_error: 'Выполните вход для продолжения',
       user_menu: 'Меню пользователя',
-      username: 'Логин',
+      username: 'Логин (Email)',
       password: 'Пароль',
       sign_in: 'Войти',
-      sign_in_error: 'Ошибка входа, попробуйте ещё раз',
+      sign_in_error: 'Неверный логин или пароль',
       logout: 'Выйти',
     },
   },
@@ -125,18 +193,60 @@ const russianMessages = {
 
 const i18nProvider = polyglotI18nProvider(() => russianMessages as never, 'ru');
 
-export function AdminApp() {
+export function AdminApp({ basename = '/admin' }: { basename?: string }) {
   return (
     <Admin
+      basename={basename}
+      layout={AdminLayout}
+      dashboard={Dashboard}
+      requireAuth
+      disableTelemetry
       dataProvider={dataProvider}
       authProvider={authProvider}
       i18nProvider={i18nProvider}
       theme={adminTheme}
       title="Админка — Культурный Челябинск"
     >
-      <Resource name="moderator/queue" list={QueueList} show={QueueShow} options={{ label: 'Очередь на проверку' }} />
-      <Resource name="moderator/places" list={PlaceList} edit={PlaceEdit} show={PlaceShow} options={{ label: 'Метки' }} />
-      <Resource name="admin/users" list={UserList} edit={UserEdit} options={{ label: 'Пользователи' }} />
+      <Resource
+        name="queue"
+        list={QueueList}
+        show={QueueShow}
+        icon={QueueIcon}
+        options={{ label: 'Очередь на проверку' }}
+      />
+      <Resource
+        name="places"
+        list={PlaceList}
+        create={PlaceCreate}
+        edit={PlaceEdit}
+        show={PlaceShow}
+        icon={PlacesIcon}
+        options={{ label: 'Метки' }}
+      />
+      <Resource
+        name="users"
+        list={UserList}
+        create={UserCreate}
+        edit={UserEdit}
+        icon={UsersIcon}
+        options={{ label: 'Пользователи' }}
+      />
+      <Resource
+        name="afisha"
+        list={AfishaList}
+        create={AfishaCreate}
+        edit={AfishaEdit}
+        icon={AfishaIcon}
+        options={{ label: 'Афиша' }}
+      />
+      <Resource
+        name="routes"
+        list={RouteList}
+        create={RouteCreate}
+        edit={RouteEdit}
+        icon={RoutesIcon}
+        options={{ label: 'Маршруты' }}
+      />
     </Admin>
   );
 }

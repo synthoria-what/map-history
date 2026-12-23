@@ -1,82 +1,48 @@
 import { defaultTheme, type RaThemeOptions } from 'react-admin';
 import { createTheme } from '@mui/material/styles';
 
-// Единая тема админки: мягкий индиго-акцент, скруглённые карточки,
-// аккуратные таблицы и перенос длинного текста.
-const font = '"Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
-
 const themeOptions: RaThemeOptions = {
   ...defaultTheme,
   palette: {
     mode: 'light',
-    primary: { main: '#4f46e5' },
-    secondary: { main: '#0ea5e9' },
-    success: { main: '#16a34a' },
-    error: { main: '#dc2626' },
-    background: { default: '#f4f5fb', paper: '#ffffff' },
+    primary: { main: '#236e40' },
+    secondary: { main: '#5c564d' },
+    success: { main: '#236e40' },
+    error: { main: '#b3261e' },
+    background: { default: '#f8f8f6', paper: '#fff' },
+    text: { primary: '#1c1a17', secondary: '#63645f' },
   },
   shape: { borderRadius: 12 },
   typography: {
-    fontFamily: font,
+    fontFamily: '"Golos Text", "Segoe UI", Arial, sans-serif',
     h6: { fontWeight: 700 },
-    button: { textTransform: 'none', fontWeight: 600 },
+    button: { textTransform: 'none', fontWeight: 500 },
   },
   components: {
     ...defaultTheme.components,
     MuiPaper: {
       styleOverrides: {
-        root: { backgroundImage: 'none' },
-        elevation1: { boxShadow: '0 1px 3px rgba(16,24,40,.06), 0 4px 16px rgba(16,24,40,.05)' },
-      },
-    },
-    MuiAppBar: {
-      styleOverrides: {
-        colorSecondary: {
-          background: 'linear-gradient(90deg, #4f46e5 0%, #7c3aed 100%)',
-          color: '#fff',
+        elevation1: {
+          border: '1px solid #e6e6e3',
+          boxShadow: '0 2px 6px rgba(28,26,23,.045)',
         },
       },
     },
     MuiButton: {
-      styleOverrides: { root: { borderRadius: 10 } },
+      defaultProps: { disableElevation: true },
+      styleOverrides: { root: { borderRadius: 8, minHeight: 36 } },
     },
+    MuiTextField: { defaultProps: { variant: 'outlined', size: 'small' } },
     MuiTableCell: {
       styleOverrides: {
-        root: {
-          // длинные названия/адреса переносятся, а не ломают таблицу
-          overflowWrap: 'anywhere',
-          verticalAlign: 'middle',
-          maxWidth: 420,
-          fontSize: '1.05rem',
-          padding: '18px 20px',
-        },
-        head: {
-          fontWeight: 700,
-          fontSize: '1rem',
-          color: '#475467',
-          backgroundColor: '#f9fafb',
-          whiteSpace: 'nowrap',
-        },
+        root: { overflowWrap: 'anywhere', verticalAlign: 'middle', padding: '13px 15px' },
+        head: { fontWeight: 600, fontSize: 13, backgroundColor: '#f4f4f2', whiteSpace: 'nowrap' },
       },
     },
     MuiTableRow: {
       styleOverrides: {
-        root: {
-          '&.RaDatagrid-row:hover, &.MuiTableRow-hover:hover': { backgroundColor: '#eef2ff' },
-        },
+        root: { '&.RaDatagrid-row:hover, &.MuiTableRow-hover:hover': { backgroundColor: '#f4f8f4' } },
       },
-    },
-    RaMenuItemLink: {
-      styleOverrides: {
-        root: {
-          borderRadius: 10,
-          margin: '2px 8px',
-          '&.RaMenuItemLink-active': { backgroundColor: '#eef2ff', color: '#4f46e5', fontWeight: 600 },
-        },
-      },
-    },
-    RaLabeled: {
-      styleOverrides: { root: { marginBottom: 12 } },
     },
   },
 };

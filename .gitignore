@@ -6,6 +6,7 @@ test-coordinates.html
 cultural-chelyabinsk.html
 reference.html
 *.md
+!/PROJECT_MAP.md
 uploads/
 client/dist/
 server/dist/

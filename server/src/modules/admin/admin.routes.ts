@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { RoleGuards } from '../../security/roles.js';
 import type { TokenService } from '../../security/token.js';
-import { updateUserSchema, roleSchema, listUsersSchema, ROLE_VALUES } from './admin.schemas.js';
+import { createUserSchema, updateUserSchema, roleSchema, listUsersSchema, ROLE_VALUES } from './admin.schemas.js';
+import { AuthError, makeAuthService } from '../auth/auth.service.js';
+import { getOverview, searchAdmin } from './overview.js';
 import { systemPlaces } from '../places/staticData.js';
 import { formatUserPlace } from '../places/places.service.js';
 import type { PrismaClient } from '@prisma/client';
@@ -14,9 +16,22 @@ export async function adminRoutes(
 ) {
   const { requireAdmin } = opts.roles;
   const { prisma, tokens } = opts;
+  const auth = makeAuthService(prisma, tokens);
 
-  // GET /api/admin/stats — dashboard numbers for the admin UI.
-  app.get('/admin/stats', { preHandler: requireAdmin }, async (req) => {
+  app.get('/overview', { preHandler: opts.roles.requireModerator }, async (req) => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.userId! }, select: { role: true } });
+    return getOverview(prisma, user.role === 'admin');
+  });
+
+  app.get<{ Querystring: { q?: string } }>('/search', { preHandler: opts.roles.requireModerator }, async (req) => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+    if (!query) return [];
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.userId! }, select: { role: true } });
+    return searchAdmin(prisma, query, user.role === 'admin');
+  });
+
+  // GET /<apiPrefix>/stats — dashboard numbers for the admin UI.
+  app.get('/stats', { preHandler: requireAdmin }, async (req) => {
     const [placesTotal, placesPending, placesApproved, placesRejected, usersTotal, admins, moderators, activeSessions, mySessions, recentPending] =
       await Promise.all([
         prisma.userPlace.count(),
@@ -51,15 +66,15 @@ export async function adminRoutes(
     };
   });
 
-  // POST /api/admin/users/:id/revoke-sessions — kill all sessions of a user.
-  app.post<IdParams>('/admin/users/:id/revoke-sessions', { preHandler: requireAdmin }, async (req, reply) => {
+  // POST /<apiPrefix>/users/:id/revoke-sessions — kill all sessions of a user.
+  app.post<IdParams>('/users/:id/revoke-sessions', { preHandler: requireAdmin }, async (req, reply) => {
     const id = parseInt(req.params.id, 10);
     const revoked = await tokens.revokeAllForUser(id);
     return reply.send({ success: true, revoked });
   });
 
-  // GET /api/admin/users — paginated, searchable user list
-  app.get('/admin/users', { preHandler: requireAdmin }, async (req) => {
+  // GET /<apiPrefix>/users — paginated, searchable user list
+  app.get('/users', { preHandler: requireAdmin }, async (req) => {
     const parsed = listUsersSchema.safeParse(req.query);
     if (!parsed.success) {
       return { data: [], total: 0 };
@@ -71,9 +86,8 @@ export async function adminRoutes(
 
     if (search) {
       for (const word of search.toLowerCase().split(/\s+/).filter(Boolean)) {
-        const like = `%${word}%`;
         andConditions.push({
-          OR: [{ name: { contains: like } }, { email: { contains: like } }],
+          OR: [{ name: { contains: word } }, { email: { contains: word } }],
         });
       }
     }
@@ -105,8 +119,46 @@ export async function adminRoutes(
     };
   });
 
-  // PUT /api/admin/users/:id/role — change role only
-  app.put<IdParams>('/admin/users/:id/role', { preHandler: requireAdmin }, async (req, reply: FastifyReply) => {
+  app.post('/users', { preHandler: requireAdmin }, async (req, reply) => {
+    const parsed = createUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.issues[0]?.message ?? 'Некорректные данные' });
+    }
+    const { email, password, name, role } = parsed.data;
+    try {
+      const user = await auth.createUser(email, password, name, role);
+      const { createdAt, ...record } = user;
+      return reply.status(201).send({ data: { ...record, created_at: createdAt.toISOString() } });
+    } catch (error) {
+      if (error instanceof AuthError) return reply.status(409).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  // GET /<apiPrefix>/users/:id — single user details for react-admin Edit view
+  app.get<IdParams>('/users/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return reply.status(400).send({ error: 'Некорректный ID пользователя' });
+    }
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, name: true, role: true, createdAt: true },
+    });
+    if (!user) {
+      return reply.status(404).send({ error: 'Пользователь не найден' });
+    }
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      created_at: user.createdAt.toISOString(),
+    };
+  });
+
+  // PUT /<apiPrefix>/users/:id/role — change role only
+  app.put<IdParams>('/users/:id/role', { preHandler: requireAdmin }, async (req, reply: FastifyReply) => {
     const parsed = roleSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: 'Недопустимая роль' });
@@ -120,8 +172,8 @@ export async function adminRoutes(
     return reply.send({ success: true });
   });
 
-  // PUT /api/admin/users/:id — full edit (name, email, role)
-  app.put<IdParams>('/admin/users/:id', { preHandler: requireAdmin }, async (req, reply: FastifyReply) => {
+  // PUT /<apiPrefix>/users/:id — full edit (name, email, role)
+  app.put<IdParams>('/users/:id', { preHandler: requireAdmin }, async (req, reply: FastifyReply) => {
     const parsed = updateUserSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.issues[0]?.message ?? 'Некорректные данные' });

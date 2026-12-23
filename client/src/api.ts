@@ -1,16 +1,36 @@
 import type { FavoriteRow, Place, Route, User } from './types';
+import { getAdminApiBase } from './lib/adminConfig';
 
 const BASE = import.meta.env.BASE_URL || '/';
 const IS_STATIC_DEMO = import.meta.env.VITE_STATIC_DEMO === 'true';
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return API_BASE_URL ? `${API_BASE_URL}${normalized}` : normalized;
+}
 
 function assetUrl(relative: string): string {
   return `${BASE}${relative.replace(/^\//, '')}`;
 }
 
+let cachedCsrfToken: string | null = null;
+
+export function captureCsrfToken(res: Response): void {
+  const fromHeader = res.headers.get('x-csrf-token');
+  if (fromHeader) cachedCsrfToken = fromHeader;
+}
+
 export function getCsrfToken(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
+  if (typeof document !== 'undefined') {
+    const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+    if (match) {
+      cachedCsrfToken = decodeURIComponent(match[1]);
+      return cachedCsrfToken;
+    }
+  }
+  return cachedCsrfToken;
 }
 
 export const STATIC_SYSTEM_PLACES: Place[] = [
@@ -194,10 +214,13 @@ export async function refreshAuthSession(): Promise<boolean> {
 
   refreshInFlight = (async () => {
     try {
-      const res = await fetch('/api/auth/refresh', {
+      const csrf = getCsrfToken();
+      const res = await fetch(apiUrl('/api/auth/refresh'), {
         method: 'POST',
         credentials: 'include',
+        headers: csrf ? { 'X-CSRF-Token': csrf } : undefined,
       });
+      captureCsrfToken(res);
       return res.ok;
     } catch {
       return false;
@@ -224,11 +247,12 @@ async function rawFetch<T>(path: string, options?: RequestInit): Promise<ApiResu
       ...(options?.headers as Record<string, string> | undefined),
     };
 
-    const response = await fetch(path, {
+    const response = await fetch(apiUrl(path), {
       credentials: 'include',
       ...options,
       headers,
     });
+    captureCsrfToken(response);
 
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
@@ -281,6 +305,45 @@ export interface AuthResponse {
   accessToken?: string;
   expiresIn?: number;
   error?: string;
+}
+
+// ---------- afisha & routes (admin-managed content) ----------
+
+export interface AfishaEventDto {
+  id: string;
+  dbId: number;
+  title: string;
+  description: string;
+  venue: string;
+  placeId: string | null;
+  category: string;
+  categoryName: string;
+  price: string;
+  image: string | null;
+  date: string;
+  startsAt?: string;
+  status: 'draft' | 'published';
+}
+
+export interface RouteStopDto {
+  num: number;
+  title: string;
+  desc: string;
+  placeId: string | null;
+  coords: [number, number] | null;
+}
+
+export interface CulturalRouteDto {
+  id: string;
+  dbId: number;
+  slug: string;
+  title: string;
+  audience: string;
+  description: string;
+  duration: string;
+  budget: string;
+  status: 'draft' | 'published';
+  stops: RouteStopDto[];
 }
 
 export const api = {
@@ -351,7 +414,7 @@ export const api = {
           data: {} as { user: User; session?: AuthSessionInfo },
         });
       }
-      return request<{ user: User; session?: AuthSessionInfo }>('/api/auth/me');
+      return request<{ user: User; session?: AuthSessionInfo }>('/api/auth/me', undefined, false);
     },
     sessions() {
       if (IS_STATIC_DEMO) {
@@ -367,11 +430,11 @@ export const api = {
 
   admin: {
     stats() {
-      return request<AdminStats>('/api/admin/stats');
+      return request<AdminStats>(`${getAdminApiBase()}/stats`);
     },
     revokeUserSessions(userId: number | string) {
       return request<{ success: boolean; revoked: number }>(
-        `/api/admin/users/${userId}/revoke-sessions`,
+        `${getAdminApiBase()}/users/${userId}/revoke-sessions`,
         { method: 'POST' },
       );
     },
@@ -478,5 +541,84 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ data: dataUrl }),
     });
+  },
+
+  afisha: {
+    list() {
+      if (IS_STATIC_DEMO) {
+        return Promise.resolve({ ok: true, status: 200, data: [] as AfishaEventDto[] });
+      }
+      return request<AfishaEventDto[]>('/api/afisha');
+    },
+    adminList() {
+      return request<AfishaEventDto[]>(`${getAdminApiBase()}/afisha`);
+    },
+    create(payload: Record<string, unknown>) {
+      return request<{ success: boolean; event: AfishaEventDto; error?: string }>(
+        `${getAdminApiBase()}/afisha`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+    update(id: number, payload: Record<string, unknown>) {
+      return request<{ success: boolean; event: AfishaEventDto; error?: string }>(
+        `${getAdminApiBase()}/afisha/${id}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+    remove(id: number) {
+      return request<{ success: boolean; error?: string }>(
+        `${getAdminApiBase()}/afisha/${id}`,
+        { method: 'DELETE' },
+      );
+    },
+  },
+
+  culturalRoutes: {
+    list() {
+      if (IS_STATIC_DEMO) {
+        return Promise.resolve({ ok: true, status: 200, data: [] as CulturalRouteDto[] });
+      }
+      return request<CulturalRouteDto[]>('/api/routes');
+    },
+    getById(id: string) {
+      if (IS_STATIC_DEMO) {
+        const found = STATIC_ROUTES.find((r) => r.id === id) ?? STATIC_ROUTES[0];
+        return Promise.resolve({ ok: true, status: 200, data: found as unknown as CulturalRouteDto });
+      }
+      return request<CulturalRouteDto>(`/api/routes/${id}`);
+    },
+    adminList() {
+      return request<CulturalRouteDto[]>(`${getAdminApiBase()}/routes`);
+    },
+    create(payload: Record<string, unknown>) {
+      return request<{ success: boolean; route: CulturalRouteDto; error?: string }>(
+        `${getAdminApiBase()}/routes`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+    update(id: number, payload: Record<string, unknown>) {
+      return request<{ success: boolean; route: CulturalRouteDto; error?: string }>(
+        `${getAdminApiBase()}/routes/${id}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+    remove(id: number) {
+      return request<{ success: boolean; error?: string }>(
+        `${getAdminApiBase()}/routes/${id}`,
+        { method: 'DELETE' },
+      );
+    },
   },
 };

@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient, Role } from '@prisma/client';
 import type { TokenService } from '../../security/token.js';
 
 const BCRYPT_ROUNDS = 10;
@@ -20,16 +20,25 @@ export interface SessionMeta {
 }
 
 export function makeAuthService(prisma: PrismaClient, tokens: TokenService) {
-  return {
-    async register(email: string, password: string, name: string, meta: SessionMeta) {
-      const existing = await prisma.user.findUnique({ where: { email } });
-      if (existing) {
+  async function createUser(email: string, password: string, name: string, role: Role = 'user') {
+    const hashed = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    try {
+      return await prisma.user.create({
+        data: { email, password: hashed, name, role },
+        select: { id: true, email: true, name: true, role: true, createdAt: true },
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2002') {
         throw new AuthError('Пользователь с таким email уже существует', 400);
       }
+      throw error;
+    }
+  }
 
-      const hashed = await bcrypt.hash(password, BCRYPT_ROUNDS);
-      const user = await prisma.user.create({ data: { email, password: hashed, name } });
-
+  return {
+    createUser,
+    async register(email: string, password: string, name: string, meta: SessionMeta) {
+      const user = await createUser(email, password, name);
       const session = await tokens.generate(user.id, meta);
       return {
         token: session.token,
@@ -67,7 +76,13 @@ export function makeAuthService(prisma: PrismaClient, tokens: TokenService) {
     },
 
     cookieOptions() {
-      return { httpOnly: true, maxAge: COOKIE_MAX_AGE_MS / 1000, sameSite: 'strict' as const, path: '/' };
+      return {
+        httpOnly: true,
+        maxAge: COOKIE_MAX_AGE_MS / 1000,
+        sameSite: 'lax' as const,
+        secure: String(process.env.COOKIE_SECURE ?? '').toLowerCase() === 'true',
+        path: '/',
+      };
     },
   };
 }

@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { AuthGuards } from '../../security/auth.js';
 import type { RoleGuards } from '../../security/roles.js';
-import { systemPlaces, routes } from './staticData.js';
+import { systemPlaces } from './staticData.js';
 import { makePlacesService, formatUserPlace, type PlacesService } from './places.service.js';
-import { createPlaceSchema, updatePlaceSchema, listPlacesSchema } from './places.schemas.js';
+import { createPlaceSchema, updatePlaceSchema, moderatorUpdatePlaceSchema, listPlacesSchema } from './places.schemas.js';
 import type { PrismaClient } from '@prisma/client';
 
 function parseDbId(id: string): number {
@@ -12,10 +12,9 @@ function parseDbId(id: string): number {
 
 type IdParams = { Params: { id: string } };
 
-export async function placesRoutes(app: FastifyInstance, opts: { prisma: PrismaClient; auth: AuthGuards; roles: RoleGuards }) {
+export async function placesRoutes(app: FastifyInstance, opts: { prisma: PrismaClient; auth: AuthGuards }) {
   const service: PlacesService = makePlacesService(opts.prisma);
   const { optionalAuth, requireAuth } = opts.auth;
-  const { requireModerator } = opts.roles;
 
   // GET /api/places — public list: system + approved user places
   app.get('/places', { preHandler: optionalAuth }, async (req) => {
@@ -114,31 +113,40 @@ export async function placesRoutes(app: FastifyInstance, opts: { prisma: PrismaC
     const places = await service.getByUser(req.userId!);
     return places.map(formatUserPlace);
   });
+}
+
+// Moderator routes — mounted exclusively under the obfuscated admin API prefix.
+export async function placesModeratorRoutes(
+  app: FastifyInstance,
+  opts: { prisma: PrismaClient; roles: RoleGuards },
+) {
+  const service: PlacesService = makePlacesService(opts.prisma);
+  const { requireModerator } = opts.roles;
 
   // --- moderation ---
 
-  // GET /api/moderator/queue — pending places (oldest first)
-  app.get('/moderator/queue', { preHandler: requireModerator }, async () => {
+  // GET /<apiPrefix>/queue — pending places (oldest first)
+  app.get('/queue', { preHandler: requireModerator }, async () => {
     const places = await service.findPending();
     return places.map(formatUserPlace);
   });
 
-  // GET /api/moderator/queue/count
-  app.get('/moderator/queue/count', { preHandler: requireModerator }, async () => {
+  // GET /<apiPrefix>/queue/count
+  app.get('/queue/count', { preHandler: requireModerator }, async () => {
     const count = await service.countPending();
     return { count };
   });
 
-  // GET /api/moderator/queue/:id
-  app.get<IdParams>('/moderator/queue/:id', { preHandler: requireModerator }, async (req, reply) => {
+  // GET /<apiPrefix>/queue/:id
+  app.get<IdParams>('/queue/:id', { preHandler: requireModerator }, async (req, reply) => {
     const dbId = parseDbId(req.params.id);
     const place = await service.getByIdAny(dbId);
     if (!place) return reply.status(404).send({ error: 'Метка не найдена' });
     return formatUserPlace(place);
   });
 
-  // POST /api/moderator/queue/:id/approve
-  app.post<IdParams>('/moderator/queue/:id/approve', { preHandler: requireModerator }, async (req, reply) => {
+  // POST /<apiPrefix>/queue/:id/approve
+  app.post<IdParams>('/queue/:id/approve', { preHandler: requireModerator }, async (req, reply) => {
     const dbId = parseDbId(req.params.id);
     const place = await service.getByIdAny(dbId);
     if (!place) return reply.status(404).send({ error: 'Метка не найдена' });
@@ -147,8 +155,8 @@ export async function placesRoutes(app: FastifyInstance, opts: { prisma: PrismaC
     return reply.send({ success: true, place: formatUserPlace(updated!) });
   });
 
-  // POST /api/moderator/queue/:id/reject
-  app.post<IdParams>('/moderator/queue/:id/reject', { preHandler: requireModerator }, async (req, reply) => {
+  // POST /<apiPrefix>/queue/:id/reject
+  app.post<IdParams>('/queue/:id/reject', { preHandler: requireModerator }, async (req, reply) => {
     const dbId = parseDbId(req.params.id);
     const reason = String((req.body as { reason?: string })?.reason || '').trim();
     if (!reason) return reply.status(400).send({ error: 'Укажите причину отклонения' });
@@ -159,8 +167,8 @@ export async function placesRoutes(app: FastifyInstance, opts: { prisma: PrismaC
     return reply.send({ success: true, place: formatUserPlace(updated!) });
   });
 
-  // GET /api/moderator/places — paginated list for admin UI
-  app.get('/moderator/places', { preHandler: requireModerator }, async (req) => {
+  // GET /<apiPrefix>/places — paginated list for admin UI
+  app.get('/places', { preHandler: requireModerator }, async (req) => {
     const query = req.query as Record<string, string>;
     const parsed = listPlacesSchema.safeParse(query);
     if (!parsed.success) {
@@ -170,18 +178,27 @@ export async function placesRoutes(app: FastifyInstance, opts: { prisma: PrismaC
     return { data: rows.map(formatUserPlace), total };
   });
 
-  // GET /api/moderator/places/:id
-  app.get<IdParams>('/moderator/places/:id', { preHandler: requireModerator }, async (req, reply) => {
+  app.post('/places', { preHandler: requireModerator }, async (req, reply) => {
+    const parsed = createPlaceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.issues[0]?.message ?? 'Некорректные данные' });
+    }
+    const place = await service.create(req.userId!, parsed.data, 'approved');
+    return reply.status(201).send({ success: true, place: formatUserPlace(place) });
+  });
+
+  // GET /<apiPrefix>/places/:id
+  app.get<IdParams>('/places/:id', { preHandler: requireModerator }, async (req, reply) => {
     const dbId = parseDbId(req.params.id);
     const place = await service.getByIdAny(dbId);
     if (!place) return reply.status(404).send({ error: 'Метка не найдена' });
     return formatUserPlace(place);
   });
 
-  // PUT /api/moderator/places/:id — moderator can edit any place (status unchanged)
-  app.put<IdParams>('/moderator/places/:id', { preHandler: requireModerator }, async (req, reply) => {
+  // PUT /<apiPrefix>/places/:id — moderator can edit any place (including status & reject reason)
+  app.put<IdParams>('/places/:id', { preHandler: requireModerator }, async (req, reply) => {
     const dbId = parseDbId(req.params.id);
-    const parsed = updatePlaceSchema.safeParse(req.body);
+    const parsed = moderatorUpdatePlaceSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.issues[0]?.message ?? 'Некорректные данные' });
     }
@@ -189,7 +206,11 @@ export async function placesRoutes(app: FastifyInstance, opts: { prisma: PrismaC
     try {
       const place = await service.getByIdAny(dbId);
       if (!place) return reply.status(404).send({ error: 'Метка не найдена' });
-      const ok = await service.moderatorUpdate(dbId, place.userId, parsed.data);
+      const { status, ...fields } = parsed.data;
+      const ok = await service.moderatorUpdate(dbId, place.userId, {
+        ...fields,
+        status: status === place.status ? undefined : status,
+      });
       if (!ok) return reply.status(404).send({ error: 'Метка не найдена' });
       const updated = await service.getByIdAny(dbId);
       return reply.send({ success: true, place: formatUserPlace(updated!) });
@@ -199,8 +220,8 @@ export async function placesRoutes(app: FastifyInstance, opts: { prisma: PrismaC
     }
   });
 
-  // DELETE /api/moderator/places/:id
-  app.delete<IdParams>('/moderator/places/:id', { preHandler: requireModerator }, async (req, reply) => {
+  // DELETE /<apiPrefix>/places/:id
+  app.delete<IdParams>('/places/:id', { preHandler: requireModerator }, async (req, reply) => {
     const dbId = parseDbId(req.params.id);
     try {
       const place = await service.getByIdAny(dbId);
@@ -214,12 +235,4 @@ export async function placesRoutes(app: FastifyInstance, opts: { prisma: PrismaC
     }
   });
 
-  // --- routes ---
-
-  app.get('/routes', async () => routes);
-  app.get<{ Params: { id: string } }>('/routes/:id', async (req, reply) => {
-    const route = routes.find((r) => r.id === req.params.id);
-    if (!route) return reply.status(404).send({ error: 'Route not found' });
-    return route;
-  });
 }

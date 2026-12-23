@@ -24,6 +24,11 @@ enum PlaceStatus {
   rejected
 }
 
+enum ContentStatus {
+  draft
+  published
+}
+
 model User {
   id        Int      @id @default(autoincrement())
   email     String   @unique
@@ -96,4 +101,63 @@ model Session {
 
   @@index([userId])
   @@map("sessions")
+}
+
+// Cultural afisha events managed from the admin panel.
+// placeId is a soft link to any map place (system id like "theatre"
+// or user id like "user-12") — not a FK because system places live
+// in staticData.ts, not in the DB.
+model AfishaEvent {
+  id          Int          @id @default(autoincrement())
+  title       String
+  description String       @default("")
+  venue       String       @default("")
+  placeId     String?      @map("place_id")
+  category    String       @default("other")
+  price       String       @default("")
+  image       String?
+  startsAt    DateTime     @map("starts_at")
+  status      ContentStatus @default(published)
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at")
+
+  @@index([status, startsAt])
+  @@map("afisha_events")
+}
+
+// Curated cultural routes (маршруты) built in the admin panel.
+// Stops store coordinates so the route can be drawn even for
+// points that are not registered places on the map.
+model CulturalRoute {
+  id          Int          @id @default(autoincrement())
+  slug        String       @unique
+  title       String
+  audience    String       @default("")
+  description String       @default("")
+  duration    String       @default("")
+  budget      String       @default("")
+  status      ContentStatus @default(published)
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at")
+
+  stops RouteStop[]
+
+  @@index([status])
+  @@map("cultural_routes")
+}
+
+model RouteStop {
+  id          Int      @id @default(autoincrement())
+  routeId     Int      @map("route_id")
+  num         Int
+  title       String
+  desc        String   @default("")
+  placeId     String?  @map("place_id")
+  lat         Float?
+  lon         Float?
+
+  route CulturalRoute @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  @@index([routeId, num])
+  @@map("route_stops")
 }

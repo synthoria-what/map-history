@@ -15,6 +15,11 @@ export const createPlaceSchema = z.object({
 
 export const updatePlaceSchema = createPlaceSchema;
 
+export const moderatorUpdatePlaceSchema = updatePlaceSchema.extend({
+  status: z.enum(['pending', 'approved', 'rejected']).optional(),
+  rejectReason: z.string().max(1000).nullable().optional(),
+});
+
 export const listPlacesSchema = z.object({
   search: z.string().optional().default(''),
   category: z.string().optional(),
@@ -26,4 +31,5 @@ export const listPlacesSchema = z.object({
 
 export type CreatePlaceInput = z.infer<typeof createPlaceSchema>;
 export type UpdatePlaceInput = z.infer<typeof updatePlaceSchema>;
+export type ModeratorUpdatePlaceInput = z.infer<typeof moderatorUpdatePlaceSchema>;
 export type ListPlacesInput = z.infer<typeof listPlacesSchema>;

@@ -1,7 +1,13 @@
-import React, { lazy, Suspense } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
-import { BrowserRouter, HashRouter, useLocation, Navigate } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { App } from './App';
+import {
+  extractAdminCandidateToken,
+  getAdminConfig,
+  verifyAdminEntry,
+  type AdminConfig,
+} from './lib/adminConfig';
 
 const AdminApp = lazy(() =>
   import('./admin/AdminApp').then((m) => ({ default: m.AdminApp })),
@@ -9,54 +15,131 @@ const AdminApp = lazy(() =>
 
 const isStaticDemo = import.meta.env.VITE_STATIC_DEMO === 'true';
 
-// The server injects <meta name="admin-path" content="/admin/<token>"> into
-// index.html when ADMIN_PATH_SECRET is set. Falls back to plain /admin in
-// dev (no secret configured).
-function getAdminPath(): string {
-  const meta = document.querySelector('meta[name="admin-path"]');
-  return meta?.getAttribute('content') || '/admin';
+function NeutralNotFound() {
+  return (
+    <main
+      style={{
+        minHeight: '100vh',
+        display: 'grid',
+        placeItems: 'center',
+        padding: 24,
+        background: '#f2ede3',
+        color: '#1c1a17',
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+      }}
+    >
+      <div style={{ textAlign: 'center', maxWidth: 420 }}>
+        <div style={{ fontSize: 56, fontWeight: 700, lineHeight: 1 }}>404</div>
+        <h1 style={{ fontSize: 22, margin: '12px 0 8px' }}>Страница не найдена</h1>
+        <p style={{ fontSize: 14, color: '#5c564d', marginBottom: 20 }}>
+          Проверьте адрес или вернитесь на главную страницу проекта.
+        </p>
+        <Link
+          to="/"
+          style={{
+            display: 'inline-block',
+            padding: '10px 20px',
+            borderRadius: 999,
+            background: '#1c1a17',
+            color: '#fff',
+            textDecoration: 'none',
+            fontSize: 14,
+            fontWeight: 600,
+          }}
+        >
+          На главную
+        </Link>
+      </div>
+    </main>
+  );
 }
 
-const ADMIN_PATH = getAdminPath();
-
-// Decide which shell to render based on the current path.
-// /admin (no token) redirects to the real hidden path; the hidden path
-// itself renders the admin SPA.
-function Root() {
+// Guards /<24-hex-token>/* so valid tokens mount React-Admin with clean URLs
+// (/<token>/users, /<token>/afisha, /<token>/routes, ...) while invalid tokens
+// and bare /admin return a neutral 404 without leaking the real path.
+function AdminGate({ candidateToken }: { candidateToken: string }) {
   const { pathname } = useLocation();
-  const isAdminPath = pathname === ADMIN_PATH || pathname.startsWith(ADMIN_PATH + '/');
 
-  if (isAdminPath) {
-    return (
-      <Suspense fallback={null}>
-        <AdminApp />
-      </Suspense>
-    );
+  const [state, setState] = useState<{
+    status: 'checking' | 'ready' | 'denied';
+    config: AdminConfig | null;
+  }>(() => {
+    const initial = getAdminConfig();
+    if (initial && initial.token === candidateToken) {
+      return { status: 'ready', config: initial };
+    }
+    return { status: 'checking', config: null };
+  });
+
+  useEffect(() => {
+    const existing = getAdminConfig();
+    if (existing && existing.token === candidateToken) {
+      setState({ status: 'ready', config: existing });
+      return;
+    }
+
+    let active = true;
+    setState({ status: 'checking', config: null });
+    void verifyAdminEntry(pathname).then((cfg) => {
+      if (!active) return;
+      setState(cfg ? { status: 'ready', config: cfg } : { status: 'denied', config: null });
+    });
+    return () => {
+      active = false;
+    };
+  }, [candidateToken, pathname]);
+
+  if (state.status === 'checking') {
+    return null;
   }
 
-  // Bare /admin with no token — bounce to the real path (or 404-ish if
-  // the secret isn't configured, in which case ADMIN_PATH === '/admin'
-  // and we never get here).
-  if (!isStaticDemo && pathname === '/admin') {
-    return <Navigate to={ADMIN_PATH} replace />;
+  if (state.status === 'denied' || !state.config) {
+    return <NeutralNotFound />;
   }
 
-  return isStaticDemo ? <HashRouter><App /></HashRouter> : <App />;
+  const cfg = state.config;
+  return (
+    <Routes>
+      <Route
+        path={`/${cfg.token}/*`}
+        element={
+          <Suspense fallback={null}>
+            <AdminApp basename={cfg.path} />
+          </Suspense>
+        }
+      />
+      <Route path="*" element={<NeutralNotFound />} />
+    </Routes>
+  );
 }
 
-// Wrap in a Router only when not static demo; HashRouter is used inside
-// Root for the static build, BrowserRouter for the normal SPA.
+function RootRouter() {
+  const { pathname } = useLocation();
+
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return <NeutralNotFound />;
+  }
+
+  const candidateToken = extractAdminCandidateToken(pathname);
+  if (candidateToken) {
+    return <AdminGate candidateToken={candidateToken} />;
+  }
+
+  return <App />;
+}
+
 function Shell() {
   if (isStaticDemo) {
     return (
       <HashRouter>
-        <Root />
+        <App />
       </HashRouter>
     );
   }
+
   return (
     <BrowserRouter>
-      <Root />
+      <RootRouter />
     </BrowserRouter>
   );
 }

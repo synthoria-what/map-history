@@ -5,10 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "node dev.mjs",
-    "build": "npm --prefix client run build",
-    "start": "npm --prefix server run start",
+    "build": "npm --prefix server run build && npm --prefix client run build",
     "server:dev": "npm --prefix server run dev",
-    "server:start": "npm --prefix server run start"
+    "server:build": "npm --prefix server run build",
+    "server:start": "npm --prefix server run start",
+    "client:dev": "npm --prefix client run dev",
+    "client:build": "npm --prefix client run build",
+    "client:start": "npm --prefix client run start"
   },
   "keywords": [
     "cultural-map",
