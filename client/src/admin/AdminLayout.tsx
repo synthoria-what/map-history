@@ -96,7 +96,7 @@ function Navigation({ close }: { close?: () => void }) {
   return (
     <nav className="adm-nav" aria-label="Разделы панели">
       <Link to={base} className="adm-brand" onClick={close}>
-        <img src={`${import.meta.env.BASE_URL}images/project-logo.jpg`} alt="" />
+        <img src={`${import.meta.env.BASE_URL}images/logo.webp`} alt="" />
         <span>Культурный<br />Челябинск</span>
       </Link>
       {close && <button className="adm-close" aria-label="Закрыть меню" onClick={close}><X /></button>}

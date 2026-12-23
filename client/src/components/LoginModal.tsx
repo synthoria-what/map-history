@@ -94,7 +94,7 @@ export function LoginModal({ type, onClose, onSuccess, onSwitch }: Props) {
           <div className="flex items-center gap-3">
             <span className="grid size-11 shrink-0 place-items-center rounded-2xl border border-border bg-background p-1.5">
               <img
-                src={`${import.meta.env.BASE_URL}images/project-logo.jpg`}
+                src={`${import.meta.env.BASE_URL}images/logo.webp`}
                 alt=""
                 className="size-full object-contain"
               />
