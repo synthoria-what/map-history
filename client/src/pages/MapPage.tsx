@@ -3,9 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { Map, ObjectManager, Placemark, Polyline, YMaps, ZoomControl } from '@pbe/react-yandex-maps';
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react';
 import {
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
   BookOpen,
   Car,
   ChevronDown,
@@ -13,34 +11,33 @@ import {
   ChevronUp,
   Clock,
   Compass,
+  Crosshair,
   Footprints,
   Heart,
+  HelpCircle,
   Layers,
   List,
   Loader2,
   MapPin,
   MapPinPlus,
   Maximize2,
+  Navigation,
   PanelLeftOpen,
-  Plus,
   Route as RouteIcon,
   Search,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react';
 import { useApp } from '@/context';
 import type { LayerKey, Place, Route as CulturalRoute } from '@/types';
 import { api, STATIC_ROUTES, type CulturalRouteDto } from '@/api';
-import { showToast } from '@/utils';
+import { LocalStorage, showToast } from '@/utils';
 import { getMarkerIcon, MAP_FILTERS } from '@/lib/markers';
 import {
   buildNativeRoute,
   computeBounds,
   formatDistanceRu,
   formatDurationRu,
-  optimizeRouteStops,
-  reverseGeocodeLabel,
   type LatLon,
   type NativeRouteResult,
   type RoutingMode,
@@ -51,22 +48,15 @@ import {
 import { EraTimelineScrubber } from '@/components/effects/EraTimelineScrubber';
 import { GradualBlur } from '@/components/effects/GradualBlur';
 import { ScrollJourneyLine } from '@/components/effects/ScrollJourneyLine';
+import { MapGuideModal } from '@/components/MapGuideModal';
 
 const StoryDrawer = lazy(() =>
   import('@/components/StoryDrawer').then((m) => ({ default: m.StoryDrawer })),
 );
 
 type SheetMode = 'collapsed' | 'list' | 'detail';
-type RouteDrawerTab = 'curated' | 'builder';
 
-interface CustomWaypoint {
-  key: string;
-  title: string;
-  desc: string;
-  placeId: string | null;
-  coords: LatLon;
-}
-
+const MAP_GUIDE_KEY = 'map_guide_seen_v1';
 const INITIAL_CENTER: LatLon = [55.1644, 61.4065];
 const YANDEX_MAPS_KEY = import.meta.env.VITE_YANDEX_API_KEY?.trim();
 const YMAPS_QUERY = {
@@ -79,13 +69,6 @@ const MAP_OPTIONS = { suppressMapOpenBlock: true };
 const OM_OPTIONS = { clusterize: false, geoObjectOpenBalloonOnClick: false };
 const OM_OBJECTS = { preset: 'islands#icon' };
 const ZOOM_CONTROL_OPTIONS = { size: 'small' as const, position: { right: 16, bottom: 44 } };
-
-function makeWaypoint(partial: Omit<CustomWaypoint, 'key'>): CustomWaypoint {
-  return {
-    key: Math.random().toString(36).slice(2, 10),
-    ...partial,
-  };
-}
 
 function useIsDesktop(): boolean {
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -108,7 +91,6 @@ interface RouteMarkerItem {
   num: number;
   title: string;
   coords: LatLon;
-  draggable?: boolean;
 }
 
 interface YandexMapCanvasProps {
@@ -124,38 +106,56 @@ interface YandexMapCanvasProps {
       iconImageOffset: number[];
     };
   }>;
-  routeOpen: boolean;
-  routePolylineCoords: LatLon[];
-  routeIsNative: boolean;
-  routeStops: RouteMarkerItem[];
+  showCuratedRoute: boolean;
+  curatedPolylineCoords: LatLon[];
+  curatedIsNative: boolean;
+  curatedStops: RouteMarkerItem[];
+  userLocation: LatLon | null;
+  navTarget: { title: string; coords: LatLon } | null;
+  navPolylineCoords: LatLon[];
+  navIsNative: boolean;
   activeColor: string;
   onMapRef: (map: YMapsMapInstance | null) => void;
   onYmapsLoad: (ymapsApi: YMapsApi) => void;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   onOmRef: (om: any) => void;
-  onRouteStopDragEnd?: (key: string, coords: LatLon) => void;
+  onUserLocationDragEnd?: (coords: LatLon) => void;
 }
 
 const YandexMapCanvas = memo(function YandexMapCanvas({
   features,
-  routeOpen,
-  routePolylineCoords,
-  routeIsNative,
-  routeStops,
+  showCuratedRoute,
+  curatedPolylineCoords,
+  curatedIsNative,
+  curatedStops,
+  userLocation,
+  navTarget,
+  navPolylineCoords,
+  navIsNative,
   activeColor,
   onMapRef,
   onYmapsLoad,
   onOmRef,
-  onRouteStopDragEnd,
+  onUserLocationDragEnd,
 }: YandexMapCanvasProps) {
-  const polylineOptions = useMemo(
+  const curatedPolylineOptions = useMemo(
     () => ({
       strokeColor: activeColor,
-      strokeWidth: routeIsNative ? 5 : 3,
-      strokeOpacity: routeIsNative ? 0.92 : 0.72,
-      strokeStyle: routeIsNative ? 'solid' : 'shortdash',
+      strokeWidth: curatedIsNative ? 5 : 3,
+      strokeOpacity: curatedIsNative ? 0.92 : 0.72,
+      strokeStyle: curatedIsNative ? 'solid' : 'shortdash',
     }),
-    [activeColor, routeIsNative],
+    [activeColor, curatedIsNative],
+  );
+
+  const navPolylineOptions = useMemo(
+    () => ({
+      strokeColor: '#b3261e',
+      strokeWidth: navIsNative ? 5 : 3,
+      strokeOpacity: navIsNative ? 0.94 : 0.78,
+      strokeStyle: navIsNative ? 'solid' : 'shortdash',
+    }),
+    [navIsNative],
   );
 
   const handleMapRef = useCallback(
@@ -191,12 +191,13 @@ const YandexMapCanvas = memo(function YandexMapCanvas({
             objects={OM_OBJECTS}
           />
 
-          {routeOpen && routePolylineCoords.length >= 2 && (
-            <Polyline geometry={routePolylineCoords} options={polylineOptions} />
+          {/* Curated route line & stop markers */}
+          {showCuratedRoute && curatedPolylineCoords.length >= 2 && (
+            <Polyline geometry={curatedPolylineCoords} options={curatedPolylineOptions} />
           )}
 
-          {routeOpen &&
-            routeStops.map((stop) => (
+          {showCuratedRoute &&
+            curatedStops.map((stop) => (
               <Placemark
                 key={stop.key}
                 geometry={stop.coords}
@@ -205,25 +206,49 @@ const YandexMapCanvas = memo(function YandexMapCanvas({
                   hintContent: `${stop.num}. ${stop.title}`,
                 }}
                 options={{
-                  draggable: Boolean(stop.draggable),
-                  preset: stop.draggable
-                    ? 'islands#redCircleIcon'
-                    : 'islands#darkGreenCircleIcon',
+                  preset: 'islands#darkGreenCircleIcon',
                 }}
-                onDragEnd={
-                  stop.draggable && onRouteStopDragEnd
-                    ? (e: unknown) => {
-                        const ev = e as YMapsEvent;
-                        const target = ev.get('target') as {
-                          geometry?: { getCoordinates?: () => LatLon };
-                        };
-                        const coords = target?.geometry?.getCoordinates?.();
-                        if (coords) onRouteStopDragEnd(stop.key, coords);
-                      }
-                    : undefined
-                }
               />
             ))}
+
+          {/* Route from user's location to selected place */}
+          {navTarget && userLocation && navPolylineCoords.length >= 2 && (
+            <Polyline geometry={navPolylineCoords} options={navPolylineOptions} />
+          )}
+
+          {navTarget && userLocation && (
+            <Placemark
+              geometry={userLocation}
+              properties={{
+                iconCaption: 'Вы здесь',
+                hintContent: 'Ваше местоположение (можно перетащить)',
+              }}
+              options={{
+                draggable: true,
+                preset: 'islands#blueCircleDotIconWithCaption',
+              }}
+              onDragEnd={(e: unknown) => {
+                const target = (e as YMapsEvent).get('target') as {
+                  geometry?: { getCoordinates?: () => LatLon };
+                };
+                const coords = target?.geometry?.getCoordinates?.();
+                if (coords && onUserLocationDragEnd) onUserLocationDragEnd(coords);
+              }}
+            />
+          )}
+
+          {navTarget && userLocation && (
+            <Placemark
+              geometry={navTarget.coords}
+              properties={{
+                iconCaption: navTarget.title,
+                hintContent: `Пункт назначения: ${navTarget.title}`,
+              }}
+              options={{
+                preset: 'islands#redDotIconWithCaption',
+              }}
+            />
+          )}
 
           <ZoomControl options={ZOOM_CONTROL_OPTIONS} />
         </Map>
@@ -281,22 +306,37 @@ export function MapPage() {
     }
   }, []);
 
+  // Map Guide (shown automatically on first visit, reopenable via button in places panel)
+  const [guideOpen, setGuideOpen] = useState(() => !LocalStorage.get<boolean>(MAP_GUIDE_KEY, false));
+  const closeGuide = useCallback(() => {
+    LocalStorage.set(MAP_GUIDE_KEY, true);
+    setGuideOpen(false);
+  }, []);
+
+  // Curated routes state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [routeOpen, setRouteOpen] = useState(false);
-  const [routeTab, setRouteTab] = useState<RouteDrawerTab>('curated');
   const [availableRoutes, setAvailableRoutes] = useState<CulturalRouteDto[]>([]);
   const [route, setRoute] = useState<CulturalRoute | CulturalRouteDto | null>(null);
   const [routingMode, setRoutingMode] = useState<RoutingMode>('pedestrian');
   const [routeResult, setRouteResult] = useState<NativeRouteResult | null>(null);
   const [routingBusy, setRoutingBusy] = useState(false);
-  const [customStops, setCustomStops] = useState<CustomWaypoint[]>([]);
+
+  // User-location -> Place navigation state
+  const [userLocation, setUserLocation] = useState<LatLon | null>(null);
+  const [locatingUser, setLocatingUser] = useState(false);
+  const [navTargetPlace, setNavTargetPlace] = useState<Place | null>(null);
+  const [navMode, setNavMode] = useState<RoutingMode>('pedestrian');
+  const [navRouteResult, setNavRouteResult] = useState<NativeRouteResult | null>(null);
+  const [navRoutingBusy, setNavRoutingBusy] = useState(false);
+  const [pickingStartOnMap, setPickingStartOnMap] = useState(false);
 
   const [storyOpen, setStoryOpen] = useState(false);
   const [storyMounted, setStoryMounted] = useState(false);
   const [sheetMode, setSheetMode] = useState<SheetMode>('collapsed');
-  const [heartBurstId, setHeartBurstId] = useState<string | null>(null);
 
   const routeScrollRef = useRef<HTMLDivElement>(null);
+  const requestedSlugRef = useRef<string | null>(null);
 
   const currentPlace = useMemo(
     () => places.find((p) => p.id === currentPlaceId) ?? null,
@@ -305,10 +345,8 @@ export function MapPage() {
 
   const isHistory = currentLayer === 'history';
   const activeColor = isHistory ? '#b3261e' : '#1c1a17';
-  const isCustomBuilderActive = routeOpen && routeTab === 'builder';
-  const requestedSlugRef = useRef<string | null>(null);
 
-  // Load all published routes for the map drawer & sidebar teaser
+  // Load all published curated routes
   useEffect(() => {
     let active = true;
     void api.culturalRoutes.list().then((res) => {
@@ -338,25 +376,67 @@ export function MapPage() {
     };
   }, []);
 
-  // Open route drawer automatically if navigated from RoutesPage with state or ?route=<slug>
+  // Build route from user's geolocation to target place (with click-on-map fallback if GPS blocked)
+  const startRouteFromMyLocation = useCallback(
+    (target: Place, forceRefreshGps = false) => {
+      setRouteOpen(false);
+      setNavTargetPlace(target);
+      selectPlace(target.id);
+      setPickingStartOnMap(false);
+
+      if (userLocation && !forceRefreshGps) {
+        return;
+      }
+
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setPickingStartOnMap(true);
+        showToast('Геолокация недоступна — кликните на карте, откуда построить маршрут', 4500);
+        return;
+      }
+
+      setLocatingUser(true);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLocatingUser(false);
+          const coords: LatLon = [pos.coords.latitude, pos.coords.longitude];
+          setUserLocation(coords);
+          setPickingStartOnMap(false);
+        },
+        (err) => {
+          setLocatingUser(false);
+          setPickingStartOnMap(true);
+          const reason =
+            err.code === err.PERMISSION_DENIED
+              ? 'Доступ к геолокации запрещён'
+              : 'Не удалось определить геопозицию';
+          showToast(`${reason} — кликните по карте, чтобы указать точку старта`, 5000);
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+      );
+    },
+    [userLocation, selectPlace],
+  );
+
+  const clearUserNavigation = useCallback(() => {
+    setNavTargetPlace(null);
+    setNavRouteResult(null);
+    setPickingStartOnMap(false);
+    setLocatingUser(false);
+  }, []);
+
+  // Handle router state & URL query params (?route=<slug> or ?place=<id>&routeFromMe=1)
+  const handledQueryRef = useRef<string>('');
   useEffect(() => {
-    const state = location.state as
-      | { openRoute?: boolean; routeSlug?: string; openCustomRoute?: boolean }
-      | null;
+    const state = location.state as { openRoute?: boolean; routeSlug?: string } | null;
     const params = new URLSearchParams(location.search);
     const querySlug = params.get('route');
-
-    if (state?.openCustomRoute) {
-      selectPlace(null);
-      setRouteTab('builder');
-      setRouteOpen(true);
-      return;
-    }
+    const queryPlace = params.get('place');
+    const routeFromMe = params.get('routeFromMe') === '1';
 
     const targetSlug = state?.routeSlug || querySlug;
     if (state?.openRoute || targetSlug) {
+      clearUserNavigation();
       selectPlace(null);
-      setRouteTab('curated');
       setRouteOpen(true);
       if (targetSlug) {
         requestedSlugRef.current = targetSlug;
@@ -366,8 +446,32 @@ export function MapPage() {
           }
         });
       }
+      return;
     }
-  }, [location.state, location.search, selectPlace]);
+
+    if (queryPlace && places.length > 0) {
+      const signature = `${queryPlace}:${routeFromMe}`;
+      if (handledQueryRef.current === signature) return;
+      const found = places.find((p) => p.id === queryPlace);
+      if (found) {
+        handledQueryRef.current = signature;
+        setRouteOpen(false);
+        selectPlace(found.id);
+        mapInstance?.setCenter(found.coords, 16, { duration: 360 });
+        if (routeFromMe) {
+          startRouteFromMyLocation(found);
+        }
+      }
+    }
+  }, [
+    location.state,
+    location.search,
+    selectPlace,
+    places,
+    mapInstance,
+    startRouteFromMyLocation,
+    clearUserNavigation,
+  ]);
 
   useEffect(() => {
     if (currentPlaceId) {
@@ -376,16 +480,16 @@ export function MapPage() {
   }, [currentPlaceId]);
 
   useEffect(() => {
-    if (routeOpen && routeTab === 'curated' && !route && availableRoutes.length > 0) {
+    if (routeOpen && !route && availableRoutes.length > 0) {
       const target =
         (requestedSlugRef.current
           ? availableRoutes.find((r) => r.slug === requestedSlugRef.current)
           : undefined) ?? availableRoutes[0];
       setRoute(target);
     }
-  }, [routeOpen, routeTab, route, availableRoutes]);
+  }, [routeOpen, route, availableRoutes]);
 
-  // Resolve curated route stops with coordinates
+  // Resolve curated route stops
   const curatedStopMarkers = useMemo<RouteMarkerItem[]>(() => {
     if (!route) return [];
     const stops = (route as CulturalRouteDto).stops ?? (route as CulturalRoute).stops ?? [];
@@ -401,66 +505,43 @@ export function MapPage() {
       .filter((s): s is RouteMarkerItem => s !== null);
   }, [route, places]);
 
-  const customStopMarkers = useMemo<RouteMarkerItem[]>(
-    () =>
-      customStops.map((s, idx) => ({
-        key: s.key,
-        num: idx + 1,
-        title: s.title,
-        coords: s.coords,
-        draggable: true,
-      })),
-    [customStops],
+  const curatedStopCoords = useMemo<LatLon[]>(
+    () => curatedStopMarkers.map((s) => s.coords),
+    [curatedStopMarkers],
   );
 
-  const activeRouteMarkers = useMemo<RouteMarkerItem[]>(
-    () => (routeTab === 'builder' ? customStopMarkers : curatedStopMarkers),
-    [routeTab, customStopMarkers, curatedStopMarkers],
+  const curatedStopsKey = useMemo(
+    () => curatedStopCoords.map((c) => `${c[0].toFixed(5)},${c[1].toFixed(5)}`).join('|'),
+    [curatedStopCoords],
   );
 
-  const activeStopCoords = useMemo<LatLon[]>(
-    () => activeRouteMarkers.map((s) => s.coords),
-    [activeRouteMarkers],
-  );
-
-  const routeStopsKey = useMemo(
-    () => activeStopCoords.map((c) => `${c[0].toFixed(5)},${c[1].toFixed(5)}`).join('|'),
-    [activeStopCoords],
-  );
-
-  const fitActiveRoute = useCallback(
-    (coordsOverride?: LatLon[]) => {
-      if (!mapInstance) return;
-      const pts =
-        coordsOverride && coordsOverride.length >= 2
-          ? coordsOverride
-          : routeResult && routeResult.coordinates.length >= 2
-            ? routeResult.coordinates
-            : activeStopCoords;
+  const fitCoordsOnMap = useCallback(
+    (pts: LatLon[]) => {
+      if (!mapInstance || pts.length < 2) return;
       const bounds = computeBounds(pts);
       if (bounds) {
-        mapInstance.setBounds(bounds, { checkZoomRange: true, zoomMargin: 64, duration: 360 });
+        mapInstance.setBounds(bounds, { checkZoomRange: true, zoomMargin: 72, duration: 360 });
       }
     },
-    [mapInstance, routeResult, activeStopCoords],
+    [mapInstance],
   );
 
-  // Build / refresh native street-following route when active stops or mode change
-  const abortRef = useRef<AbortController | null>(null);
+  // Build / refresh curated street-following route
+  const curatedAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
-    abortRef.current?.abort();
-    if (!routeOpen || activeStopCoords.length < 2) {
+    curatedAbortRef.current?.abort();
+    if (!routeOpen || curatedStopCoords.length < 2) {
       setRouteResult(null);
       setRoutingBusy(false);
       return;
     }
 
     const controller = new AbortController();
-    abortRef.current = controller;
+    curatedAbortRef.current = controller;
     setRoutingBusy(true);
 
     void buildNativeRoute({
-      points: activeStopCoords,
+      points: curatedStopCoords,
       mode: routingMode,
       ymapsApi,
       signal: controller.signal,
@@ -468,14 +549,7 @@ export function MapPage() {
       .then((res) => {
         if (controller.signal.aborted) return;
         setRouteResult(res);
-        if (routeTab === 'curated' && mapInstance) {
-          const bounds = computeBounds(
-            res.coordinates.length >= 2 ? res.coordinates : activeStopCoords,
-          );
-          if (bounds) {
-            mapInstance.setBounds(bounds, { checkZoomRange: true, zoomMargin: 72, duration: 380 });
-          }
-        }
+        fitCoordsOnMap(res.coordinates.length >= 2 ? res.coordinates : curatedStopCoords);
       })
       .catch(() => {
         // Ignore AbortError
@@ -488,54 +562,51 @@ export function MapPage() {
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeStopsKey, routeOpen, routingMode, ymapsApi, routeTab]);
+  }, [curatedStopsKey, routeOpen, routingMode, ymapsApi]);
 
-  // Custom route builder actions
-  const addPlaceToCustomRoute = useCallback((place: Place) => {
-    setCustomStops((prev) => [
-      ...prev,
-      makeWaypoint({
-        title: place.shortTitle || place.title,
-        desc: place.address,
-        placeId: place.id,
-        coords: place.coords,
-      }),
-    ]);
-    showToast(`Добавлено в маршрут: ${place.shortTitle || place.title}`);
-  }, []);
+  // Build / refresh user-location -> selected place street-following route
+  const navAbortRef = useRef<AbortController | null>(null);
+  const navKey =
+    userLocation && navTargetPlace
+      ? `${userLocation[0].toFixed(5)},${userLocation[1].toFixed(5)}->${navTargetPlace.coords[0].toFixed(5)},${navTargetPlace.coords[1].toFixed(5)}`
+      : '';
 
-  const handleCustomStopDragEnd = useCallback((key: string, coords: LatLon) => {
-    setCustomStops((prev) => prev.map((s) => (s.key === key ? { ...s, coords } : s)));
-  }, []);
-
-  const moveCustomStop = useCallback((key: string, dir: -1 | 1) => {
-    setCustomStops((prev) => {
-      const idx = prev.findIndex((s) => s.key === key);
-      const nextIdx = idx + dir;
-      if (idx < 0 || nextIdx < 0 || nextIdx >= prev.length) return prev;
-      const copy = [...prev];
-      [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
-      return copy;
-    });
-  }, []);
-
-  const removeCustomStop = useCallback((key: string) => {
-    setCustomStops((prev) => prev.filter((s) => s.key !== key));
-  }, []);
-
-  const optimizeCustomStops = useCallback(() => {
-    if (customStops.length < 3) {
-      showToast('Добавьте минимум 3 точки для оптимизации порядка');
+  useEffect(() => {
+    navAbortRef.current?.abort();
+    if (!userLocation || !navTargetPlace) {
+      setNavRouteResult(null);
+      setNavRoutingBusy(false);
       return;
     }
-    const res = optimizeRouteStops(customStops);
-    if (res.savedMeters > 0) {
-      setCustomStops(res.stops);
-      showToast(`Маршрут оптимизирован: короче на ${formatDistanceRu(res.savedMeters)}`);
-    } else {
-      showToast('Порядок остановок уже оптимален');
-    }
-  }, [customStops]);
+
+    const controller = new AbortController();
+    navAbortRef.current = controller;
+    setNavRoutingBusy(true);
+
+    const endpoints: LatLon[] = [userLocation, navTargetPlace.coords];
+    void buildNativeRoute({
+      points: endpoints,
+      mode: navMode,
+      ymapsApi,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setNavRouteResult(res);
+        fitCoordsOnMap(res.coordinates.length >= 2 ? res.coordinates : endpoints);
+      })
+      .catch(() => {
+        // Ignore AbortError
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setNavRoutingBusy(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navKey, navMode, ymapsApi]);
 
   const displayedPlaces = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -557,35 +628,17 @@ export function MapPage() {
     }
   }, [focusPlace, mapInstance, setFocusPlace]);
 
-  // Map click: adds waypoint in Custom Builder mode, otherwise opens PlaceModal
+  // Map click: sets manual start point when pickingStartOnMap is active; otherwise opens PlaceModal
   useEffect(() => {
     if (!mapInstance) return;
     const handler = (e: YMapsEvent) => {
       const coords = e.get('coords') as LatLon | undefined;
       if (!coords) return;
 
-      if (isCustomBuilderActive) {
-        const waypointKey = Math.random().toString(36).slice(2, 10);
-        setCustomStops((prev) => [
-          ...prev,
-          {
-            key: waypointKey,
-            title: `Точка #${prev.length + 1}`,
-            desc: `${coords[0].toFixed(4)}, ${coords[1].toFixed(4)}`,
-            placeId: null,
-            coords,
-          },
-        ]);
-        void reverseGeocodeLabel(coords[0], coords[1]).then((label) => {
-          if (!label) return;
-          setCustomStops((prev) =>
-            prev.map((s) =>
-              s.key === waypointKey && /^Точка #\d+$/.test(s.title)
-                ? { ...s, title: label }
-                : s,
-            ),
-          );
-        });
+      if (pickingStartOnMap && navTargetPlace) {
+        setUserLocation(coords);
+        setPickingStartOnMap(false);
+        showToast('Точка старта выбрана — строим маршрут');
         return;
       }
 
@@ -609,7 +662,7 @@ export function MapPage() {
     return () => {
       mapInstance.events.remove('click', handler);
     };
-  }, [mapInstance, user, openPlaceModal, isCustomBuilderActive]);
+  }, [mapInstance, user, openPlaceModal, pickingStartOnMap, navTargetPlace]);
 
   const features = useMemo(() => {
     return displayedPlaces.map((place) => {
@@ -642,12 +695,6 @@ export function MapPage() {
       if (objectId === undefined || objectId === null) return;
       const place = places.find((p) => String(p.id) === String(objectId));
       if (!place) return;
-
-      if (isCustomBuilderActive) {
-        addPlaceToCustomRoute(place);
-        return;
-      }
-
       setRouteOpen(false);
       selectPlace(place.id);
       mapInstance?.setCenter(place.coords, 16, { duration: 360 });
@@ -656,40 +703,41 @@ export function MapPage() {
     return () => {
       objectManager.objects.events.remove('click', handleClick);
     };
-  }, [objectManager, places, selectPlace, mapInstance, isCustomBuilderActive, addPlaceToCustomRoute]);
+  }, [objectManager, places, selectPlace, mapInstance]);
 
-  const routeIsNative =
+  const curatedIsNative =
     routeResult !== null && routeResult.source !== 'direct' && routeResult.coordinates.length >= 2;
-  const routePolylineCoords = useMemo<LatLon[]>(() => {
+  const curatedPolylineCoords = useMemo<LatLon[]>(() => {
     if (!routeOpen) return [];
     if (routeResult && routeResult.coordinates.length >= 2) return routeResult.coordinates;
-    return activeStopCoords;
-  }, [routeOpen, routeResult, activeStopCoords]);
+    return curatedStopCoords;
+  }, [routeOpen, routeResult, curatedStopCoords]);
+
+  const navIsNative =
+    navRouteResult !== null &&
+    navRouteResult.source !== 'direct' &&
+    navRouteResult.coordinates.length >= 2;
+  const navPolylineCoords = useMemo<LatLon[]>(() => {
+    if (!navTargetPlace || !userLocation) return [];
+    if (navRouteResult && navRouteResult.coordinates.length >= 2) return navRouteResult.coordinates;
+    return [userLocation, navTargetPlace.coords];
+  }, [navTargetPlace, userLocation, navRouteResult]);
+
+  const navTargetProp = useMemo(
+    () =>
+      navTargetPlace
+        ? { title: navTargetPlace.shortTitle || navTargetPlace.title, coords: navTargetPlace.coords }
+        : null,
+    [navTargetPlace],
+  );
 
   const handleSelectPlace = useCallback(
     (place: Place) => {
-      if (isCustomBuilderActive) {
-        addPlaceToCustomRoute(place);
-        mapInstance?.setCenter(place.coords, 16, { duration: 360 });
-        return;
-      }
       setRouteOpen(false);
       selectPlace(place.id);
       mapInstance?.setCenter(place.coords, 16, { duration: 380 });
     },
-    [mapInstance, selectPlace, isCustomBuilderActive, addPlaceToCustomRoute],
-  );
-
-  const handleFavoriteClick = useCallback(
-    (placeId: string) => {
-      const adding = !favorites.includes(placeId);
-      toggleFavorite(placeId);
-      if (adding) {
-        setHeartBurstId(placeId);
-        window.setTimeout(() => setHeartBurstId(null), 550);
-      }
-    },
-    [favorites, toggleFavorite],
+    [mapInstance, selectPlace],
   );
 
   const layerData = currentPlace ? currentPlace[currentLayer as LayerKey] : null;
@@ -702,6 +750,9 @@ export function MapPage() {
   const useSyntheticSepia = isHistory && !hasHistoryImg && hasTodayImg;
 
   const featuredRoute = availableRoutes[0] ?? route;
+  const isNavigatingToCurrent = Boolean(
+    navTargetPlace && currentPlace && navTargetPlace.id === currentPlace.id,
+  );
 
   return (
     <MotionConfig reducedMotion="user">
@@ -713,16 +764,37 @@ export function MapPage() {
         {/* 1. Full-Bleed Yandex Map Canvas */}
         <YandexMapCanvas
           features={features}
-          routeOpen={routeOpen}
-          routePolylineCoords={routePolylineCoords}
-          routeIsNative={routeIsNative}
-          routeStops={activeRouteMarkers}
+          showCuratedRoute={routeOpen}
+          curatedPolylineCoords={curatedPolylineCoords}
+          curatedIsNative={curatedIsNative}
+          curatedStops={curatedStopMarkers}
+          userLocation={userLocation}
+          navTarget={navTargetProp}
+          navPolylineCoords={navPolylineCoords}
+          navIsNative={navIsNative}
           activeColor={activeColor}
           onMapRef={handleMapRef}
           onYmapsLoad={handleYmapsLoad}
           onOmRef={handleOmRef}
-          onRouteStopDragEnd={handleCustomStopDragEnd}
+          onUserLocationDragEnd={setUserLocation}
         />
+
+        {/* Picking manual start point banner */}
+        {pickingStartOnMap && navTargetPlace && (
+          <div className="pointer-events-none fixed top-[94px] inset-x-0 z-40 flex justify-center px-4">
+            <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-accent/40 bg-card px-4 py-2 text-xs font-semibold text-foreground shadow-lg">
+              <Crosshair className="size-4 text-accent" aria-hidden="true" />
+              <span>Кликните на карте, откуда проложить маршрут до «{navTargetPlace.shortTitle || navTargetPlace.title}»</span>
+              <button
+                type="button"
+                onClick={() => setPickingStartOnMap(false)}
+                className="cursor-pointer rounded-full border border-border px-2.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                Отмена
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 2. Desktop Left Collapsible Island (lg+ >= 1024px) */}
         {isDesktop && (
@@ -813,15 +885,20 @@ export function MapPage() {
                     })}
                   </div>
 
+                  {/* Places count + Guide reopen button */}
                   <div className="flex items-center justify-between gap-2 px-4 py-1.5">
                     <span className="truncate font-mono text-[10px] font-semibold tracking-[0.12em] text-muted-foreground uppercase tabular-nums">
-                      {isCustomBuilderActive
-                        ? 'Нажмите, чтобы добавить'
-                        : `Точки на карте · ${displayedPlaces.length}`}
+                      Точки на карте · {displayedPlaces.length}
                     </span>
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                      {isHistory ? 'Архив' : '2027'}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setGuideOpen(true)}
+                      title="Открыть инструкцию по карте"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px] font-semibold text-foreground transition-colors hover:border-accent hover:text-accent"
+                    >
+                      <HelpCircle className="size-3 text-accent" aria-hidden="true" />
+                      <span>Инструкция</span>
+                    </button>
                   </div>
 
                   <div className="relative flex-1 overflow-hidden">
@@ -829,7 +906,9 @@ export function MapPage() {
                       {displayedPlaces.length === 0 ? (
                         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/60 px-4 py-8 text-center">
                           <Compass className="mb-2 size-6 text-muted-foreground" />
-                          <div className="text-sm font-semibold text-foreground">Ничего не найдено</div>
+                          <div className="text-sm font-semibold text-foreground">
+                            Ничего не найдено
+                          </div>
                           <p className="mt-1 text-xs text-muted-foreground">
                             Попробуйте другой запрос или сбросьте фильтр.
                           </p>
@@ -855,7 +934,7 @@ export function MapPage() {
                                 width={32}
                                 height={32}
                                 decoding="async"
-                                className="mt-0.5 size-8 shrink-0 transition-transform duration-200 group-hover:scale-105"
+                                className="mt-0.5 size-8 shrink-0"
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="truncate text-[13.5px] font-bold text-foreground">
@@ -876,11 +955,6 @@ export function MapPage() {
                                   </span>
                                 )}
                               </div>
-                              {isCustomBuilderActive && (
-                                <span className="mt-1 grid size-6 shrink-0 place-items-center rounded-full bg-accent/12 text-accent">
-                                  <Plus className="size-3.5" aria-hidden="true" />
-                                </span>
-                              )}
                             </button>
                           );
                         })
@@ -889,14 +963,14 @@ export function MapPage() {
                     <GradualBlur position="bottom" height="2.75rem" strength={1.2} />
                   </div>
 
-                  {/* Dynamic Route Teaser + Custom Builder Entry */}
+                  {/* Curated Route Teaser */}
                   <div className="shrink-0 border-t border-border/80 bg-primary p-4 text-primary-foreground">
                     <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-white/90 uppercase">
                         <RouteIcon className="size-3" aria-hidden="true" />
                         {availableRoutes.length > 1
-                          ? `Маршруты · ${availableRoutes.length}`
-                          : 'Маршрут месяца'}
+                          ? `Готовые маршруты · ${availableRoutes.length}`
+                          : 'Готовый маршрут'}
                       </span>
                       <span className="font-mono text-[10px] text-white/70">
                         {featuredRoute?.duration || '3–4 ч'}
@@ -909,33 +983,19 @@ export function MapPage() {
                       {featuredRoute?.budget || 'Бесплатно'} · {featuredRoute?.stops.length ?? 3}{' '}
                       ост.
                     </div>
-                    <div className="mt-3 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          selectPlace(null);
-                          if (featuredRoute) setRoute(featuredRoute);
-                          setRouteTab('curated');
-                          setRouteOpen(true);
-                        }}
-                        className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-between rounded-full bg-white/14 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/24"
-                      >
-                        <span>Открыть</span>
-                        <ArrowRight className="size-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          selectPlace(null);
-                          setRouteTab('builder');
-                          setRouteOpen(true);
-                        }}
-                        className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/14"
-                      >
-                        <Sparkles className="size-3.5" aria-hidden="true" />
-                        <span>Свой</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearUserNavigation();
+                        selectPlace(null);
+                        if (featuredRoute) setRoute(featuredRoute);
+                        setRouteOpen(true);
+                      }}
+                      className="mt-3 inline-flex min-h-[40px] w-full cursor-pointer items-center justify-between rounded-full bg-white/14 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/24"
+                    >
+                      <span>Открыть готовый маршрут</span>
+                      <ArrowRight className="size-3.5" aria-hidden="true" />
+                    </button>
                   </div>
                 </motion.aside>
               )}
@@ -943,169 +1003,259 @@ export function MapPage() {
           </div>
         )}
 
-        {/* 4. Desktop Right Floating Landmark Card (lg+) */}
-        {isDesktop && (
-          <AnimatePresence>
-            {currentPlace && !routeOpen && (
-              <motion.article
-                key={currentPlace.id}
-                initial={reduced ? { opacity: 0 } : { opacity: 0, x: 24, scale: 0.98 }}
-                animate={reduced ? { opacity: 1 } : { opacity: 1, x: 0, scale: 1 }}
-                exit={reduced ? { opacity: 0 } : { opacity: 0, x: 20, scale: 0.98 }}
-                transition={{ duration: reduced ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
-                aria-label={currentPlace.title}
-                className="fixed top-[96px] right-4 z-30 flex max-h-[calc(100dvh-176px)] w-[336px] flex-col overflow-hidden rounded-3xl border border-border bg-card shadow-[0_22px_54px_-16px_rgba(28,26,23,0.26)] [contain:layout_paint] xl:w-[372px]"
+        {/* 4. Desktop Right Floating Landmark Card (static — no jarring card bounce animation) */}
+        {isDesktop && currentPlace && !routeOpen && (
+          <article
+            aria-label={currentPlace.title}
+            className="fixed top-[96px] right-4 z-30 flex max-h-[calc(100dvh-176px)] w-[348px] flex-col overflow-hidden rounded-3xl border border-border bg-card shadow-[0_22px_54px_-16px_rgba(28,26,23,0.26)] [contain:layout_paint] xl:w-[384px]"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <img
+                  src={getMarkerIcon(currentPlace.category)}
+                  alt=""
+                  width={24}
+                  height={24}
+                  decoding="async"
+                  className="size-6 shrink-0"
+                />
+                <span
+                  className={`truncate rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ${
+                    isHistory ? 'bg-accent/12 text-accent' : 'bg-muted text-foreground'
+                  }`}
+                >
+                  {layerData?.badge || (isHistory ? 'Что было раньше' : 'Сегодня · 2027')}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  selectPlace(null);
+                  if (isNavigatingToCurrent) clearUserNavigation();
+                }}
+                aria-label="Закрыть карточку места"
+                className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:border-foreground/50 hover:text-foreground"
               >
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4 py-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <img
-                      src={getMarkerIcon(currentPlace.category)}
-                      alt=""
-                      width={24}
-                      height={24}
-                      decoding="async"
-                      className="size-6 shrink-0"
-                    />
-                    <span
-                      className={`truncate rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ${
-                        isHistory ? 'bg-accent/12 text-accent' : 'bg-muted text-foreground'
-                      }`}
-                    >
-                      {layerData?.badge || (isHistory ? 'Что было раньше' : 'Сегодня · 2027')}
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4">
+              {hasAnyImg && activeImgSrc && (
+                <div className="mb-3.5 aspect-[16/10] overflow-hidden rounded-2xl border border-border bg-muted">
+                  <img
+                    key={`${currentPlace.id}-${currentLayer}`}
+                    src={activeImgSrc}
+                    alt={`${currentPlace.title} — ${isHistory ? 'архив' : 'сегодня'}`}
+                    decoding="async"
+                    style={
+                      useSyntheticSepia
+                        ? { filter: 'sepia(0.88) contrast(1.06) brightness(0.92)' }
+                        : undefined
+                    }
+                    className="size-full object-cover"
+                  />
+                </div>
+              )}
+
+              <h2 className="font-display text-2xl leading-[1.12] font-semibold tracking-tight text-foreground">
+                {currentPlace.title}
+              </h2>
+
+              <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                <MapPin className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+                <span>{currentPlace.address}</span>
+              </div>
+
+              <p className="mt-3 text-[13.5px] leading-relaxed text-foreground/85">
+                {layerData?.desc ||
+                  'Откройте историю места, чтобы узнать больше об этой точке Челябинска.'}
+              </p>
+
+              {/* Active Navigation Telemetry Block (Route from User Location) */}
+              {isNavigatingToCurrent && (
+                <div className="mt-3.5 rounded-2xl border border-accent/35 bg-background p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-wider text-accent uppercase">
+                      <Navigation className="size-3" aria-hidden="true" />
+                      <span>Маршрут от вас</span>
                     </span>
+                    <button
+                      type="button"
+                      onClick={clearUserNavigation}
+                      className="cursor-pointer text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                    >
+                      Сбросить
+                    </button>
                   </div>
+
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex rounded-full border border-border bg-card p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setNavMode('pedestrian')}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                          navMode === 'pedestrian'
+                            ? 'bg-primary text-primary-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <Footprints className="size-3" aria-hidden="true" />
+                        <span>Пешком</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNavMode('auto')}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                          navMode === 'auto'
+                            ? 'bg-primary text-primary-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <Car className="size-3" aria-hidden="true" />
+                        <span>На авто</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 font-mono text-xs text-foreground">
+                      {locatingUser || navRoutingBusy ? (
+                        <span className="inline-flex items-center gap-1 text-accent">
+                          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                          <span>{locatingUser ? 'Ищем вас…' : 'Строим…'}</span>
+                        </span>
+                      ) : navRouteResult && navRouteResult.distanceMeters > 0 ? (
+                        <>
+                          <span className="font-bold tabular-nums">
+                            {formatDistanceRu(navRouteResult.distanceMeters)}
+                          </span>
+                          <span className="text-muted-foreground">·</span>
+                          <span className="tabular-nums">
+                            ~{formatDurationRu(navRouteResult.durationSeconds)}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-muted-foreground">Укажите старт</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {userLocation && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          fitCoordsOnMap(
+                            navRouteResult && navRouteResult.coordinates.length >= 2
+                              ? navRouteResult.coordinates
+                              : [userLocation, currentPlace.coords],
+                          )
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:border-foreground"
+                      >
+                        <Maximize2 className="size-3" aria-hidden="true" />
+                        <span>Весь путь</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => startRouteFromMyLocation(currentPlace, true)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:border-foreground"
+                    >
+                      <Crosshair className="size-3" aria-hidden="true" />
+                      <span>Обновить GPS</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPickingStartOnMap(true)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:border-foreground"
+                    >
+                      <MapPin className="size-3" aria-hidden="true" />
+                      <span>Старт на карте</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Action Buttons */}
+              <div className="mt-4 flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStoryMounted(true);
+                      setStoryOpen(true);
+                    }}
+                    className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-bold text-primary-foreground shadow-sm transition-opacity hover:opacity-92"
+                    style={{ backgroundColor: activeColor }}
+                  >
+                    <BookOpen className="size-3.5" aria-hidden="true" />
+                    <span>Читать историю</span>
+                  </button>
 
                   <button
                     type="button"
-                    onClick={() => selectPlace(null)}
-                    aria-label="Закрыть карточку места"
-                    className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:border-foreground/50 hover:text-foreground"
+                    onClick={() => toggleFavorite(currentPlace.id)}
+                    aria-label={
+                      favorites.includes(currentPlace.id) ? 'Убрать из избранного' : 'В избранное'
+                    }
+                    className={`grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border transition-colors ${
+                      favorites.includes(currentPlace.id)
+                        ? 'border-accent bg-accent/10 text-accent'
+                        : 'border-border bg-background text-foreground hover:border-foreground'
+                    }`}
                   >
-                    <X className="size-3.5" aria-hidden="true" />
+                    <Heart
+                      className={`size-4 ${favorites.includes(currentPlace.id) ? 'fill-current' : ''}`}
+                      aria-hidden="true"
+                    />
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-4">
-                  {hasAnyImg && activeImgSrc && (
-                    <div className="mb-3.5 aspect-[16/10] overflow-hidden rounded-2xl border border-border bg-muted">
-                      <img
-                        key={`${currentPlace.id}-${currentLayer}`}
-                        src={activeImgSrc}
-                        alt={`${currentPlace.title} — ${isHistory ? 'архив' : 'сегодня'}`}
-                        decoding="async"
-                        style={
-                          useSyntheticSepia
-                            ? { filter: 'sepia(0.88) contrast(1.06) brightness(0.92)' }
-                            : undefined
-                        }
-                        className="size-full object-cover"
-                      />
-                    </div>
+                <button
+                  type="button"
+                  disabled={locatingUser}
+                  onClick={() => startRouteFromMyLocation(currentPlace)}
+                  className="inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-accent/40 bg-accent/8 px-4 py-2 text-xs font-bold text-accent transition-colors hover:bg-accent/15 disabled:opacity-60"
+                >
+                  {locatingUser ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Navigation className="size-3.5" aria-hidden="true" />
                   )}
-
-                  <h2 className="font-display text-2xl leading-[1.12] font-semibold tracking-tight text-foreground">
-                    {currentPlace.title}
-                  </h2>
-
-                  <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-                    <MapPin className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
-                    <span>{currentPlace.address}</span>
-                  </div>
-
-                  <p className="mt-3 text-[13.5px] leading-relaxed text-foreground/85">
-                    {layerData?.desc ||
-                      'Откройте историю места, чтобы узнать больше об этой точке Челябинска.'}
-                  </p>
-
-                  <div className="mt-4 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStoryMounted(true);
-                        setStoryOpen(true);
-                      }}
-                      className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-bold text-primary-foreground shadow-sm transition-[opacity,transform] hover:opacity-92 active:scale-[0.98]"
-                      style={{ backgroundColor: activeColor }}
-                    >
-                      <BookOpen className="size-3.5" aria-hidden="true" />
-                      <span>Читать историю</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        addPlaceToCustomRoute(currentPlace);
-                        selectPlace(null);
-                        setRouteTab('builder');
-                        setRouteOpen(true);
-                      }}
-                      title="Добавить в свой маршрут"
-                      aria-label="Добавить точку в свой маршрут"
-                      className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border border-border bg-background text-foreground transition-colors hover:border-foreground"
-                    >
-                      <RouteIcon className="size-4" aria-hidden="true" />
-                    </button>
-
-                    <motion.button
-                      type="button"
-                      whileTap={reduced ? undefined : { scale: 0.86 }}
-                      onClick={() => handleFavoriteClick(currentPlace.id)}
-                      aria-label={
-                        favorites.includes(currentPlace.id) ? 'Убрать из избранного' : 'В избранное'
-                      }
-                      className={`relative grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border transition-colors ${
-                        favorites.includes(currentPlace.id)
-                          ? 'border-accent bg-accent/10 text-accent'
-                          : 'border-border bg-background text-foreground hover:border-foreground'
-                      }`}
-                    >
-                      {heartBurstId === currentPlace.id && !reduced && (
-                        <motion.span
-                          initial={{ scale: 0.5, opacity: 0.9 }}
-                          animate={{ scale: 2.1, opacity: 0 }}
-                          transition={{ duration: 0.45 }}
-                          className="pointer-events-none absolute inset-0 rounded-full border-2 border-accent"
-                        />
-                      )}
-                      <Heart
-                        className={`size-4 ${favorites.includes(currentPlace.id) ? 'fill-current' : ''}`}
-                        aria-hidden="true"
-                      />
-                    </motion.button>
-                  </div>
-                </div>
-              </motion.article>
-            )}
-          </AnimatePresence>
+                  <span>
+                    {locatingUser
+                      ? 'Определяем ваше местоположение…'
+                      : isNavigatingToCurrent
+                        ? 'Перестроить маршрут от меня'
+                        : 'Построить маршрут от меня'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </article>
         )}
 
-        {/* 5. Native Route Drawer (Curated Routes + Interactive Custom Route Builder) */}
+        {/* 5. Curated Route Drawer (ready-made routes only) */}
         <AnimatePresence>
           {routeOpen && (
             <motion.aside
               initial={reduced ? { opacity: 0 } : { opacity: 0, x: 28 }}
               animate={reduced ? { opacity: 1 } : { opacity: 1, x: 0 }}
               exit={reduced ? { opacity: 0 } : { opacity: 0, x: 28 }}
-              transition={{ duration: reduced ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
-              aria-label="Панель маршрута на карте"
+              transition={{ duration: reduced ? 0 : 0.24, ease: [0.16, 1, 0.3, 1] }}
+              aria-label="Готовый культурный маршрут"
               className="fixed top-[96px] right-3 bottom-5 z-40 flex w-[min(404px,calc(100vw-24px))] flex-col overflow-hidden rounded-3xl border border-border bg-card shadow-2xl [contain:layout_paint] sm:right-4 lg:bottom-20"
             >
-              {/* Drawer Header & Mode Tabs */}
               <div className="shrink-0 border-b border-border p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-accent uppercase">
                       <Sparkles className="size-3" aria-hidden="true" />
-                      <span>
-                        {routeTab === 'builder'
-                          ? 'Конструктор маршрута'
-                          : 'Нативный маршрут по улицам'}
-                      </span>
+                      <span>Готовый маршрут по улицам</span>
                     </div>
                     <h3 className="mt-1.5 font-display text-2xl font-semibold text-foreground">
-                      {routeTab === 'builder'
-                        ? 'Свой маршрут'
-                        : route?.title || 'Культурный маршрут'}
+                      {route?.title || 'Культурный маршрут'}
                     </h3>
                   </div>
                   <button
@@ -1118,33 +1268,7 @@ export function MapPage() {
                   </button>
                 </div>
 
-                {/* Tab switcher: Curated vs Custom Builder */}
-                <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-2xl bg-muted/70 p-1">
-                  <button
-                    type="button"
-                    onClick={() => setRouteTab('curated')}
-                    className={`min-h-[34px] cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
-                      routeTab === 'curated'
-                        ? 'bg-card text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    Готовые ({availableRoutes.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRouteTab('builder')}
-                    className={`min-h-[34px] cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
-                      routeTab === 'builder'
-                        ? 'bg-card text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    Свой маршрут {customStops.length > 0 ? `(${customStops.length})` : ''}
-                  </button>
-                </div>
-
-                {/* Routing mode (Pedestrian / Auto) + live distance & time telemetry */}
+                {/* Routing mode (Pedestrian / Auto) + live distance & duration */}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex rounded-full border border-border bg-background p-0.5">
                     <button
@@ -1190,7 +1314,13 @@ export function MapPage() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => fitActiveRoute()}
+                          onClick={() =>
+                            fitCoordsOnMap(
+                              routeResult.coordinates.length >= 2
+                                ? routeResult.coordinates
+                                : curatedStopCoords,
+                            )
+                          }
                           title="Вместить маршрут на карте"
                           aria-label="Вместить маршрут на карте"
                           className="grid size-7 cursor-pointer place-items-center rounded-full border border-border bg-background text-muted-foreground hover:border-foreground hover:text-foreground"
@@ -1203,219 +1333,93 @@ export function MapPage() {
                 </div>
               </div>
 
-              {routeTab === 'curated' ? (
-                <>
-                  {/* Route selector pills if multiple published routes exist */}
-                  {availableRoutes.length > 1 && (
-                    <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-border/70 px-4 py-2.5">
-                      {availableRoutes.map((r) => {
-                        const isSelected = route?.id === r.id || (route as CulturalRouteDto)?.slug === r.slug;
-                        return (
-                          <button
-                            key={r.slug}
-                            type="button"
-                            onClick={() => setRoute(r)}
-                            className={`shrink-0 cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
-                              isSelected
-                                ? 'border-primary bg-primary text-primary-foreground'
-                                : 'border-border bg-background text-foreground hover:border-foreground/50'
-                            }`}
-                          >
-                            {r.title}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap gap-2 border-b border-border/70 px-4 py-2.5">
-                    {route?.audience && (
-                      <span className="rounded-full bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground">
-                        {route.audience}
-                      </span>
-                    )}
-                    {route?.duration && (
-                      <span className="rounded-full border border-border bg-background px-3 py-1 font-mono text-xs font-medium text-foreground">
-                        {route.duration}
-                      </span>
-                    )}
-                    {route?.budget && (
-                      <span className="rounded-full border border-border bg-background px-3 py-1 text-xs font-medium text-muted-foreground">
-                        {route.budget}
-                      </span>
-                    )}
-                  </div>
-
-                  <div ref={routeScrollRef} className="relative flex-1 overflow-y-auto px-4 py-4">
-                    <div className="relative pl-8">
-                      <ScrollJourneyLine containerRef={routeScrollRef} accentColor={activeColor} />
-
-                      <div className="flex flex-col gap-3">
-                        {route?.stops.map((stop) => {
-                          const directCoords = (stop as { coords?: LatLon | null }).coords;
-                          const linkedPlace = stop.placeId
-                            ? places.find((p) => p.id === stop.placeId)
-                            : undefined;
-                          const targetCoords = directCoords ?? linkedPlace?.coords ?? null;
-                          return (
-                            <button
-                              key={stop.num}
-                              type="button"
-                              onClick={() => {
-                                if (linkedPlace) {
-                                  selectPlace(linkedPlace.id);
-                                }
-                                if (targetCoords) {
-                                  mapInstance?.setCenter(targetCoords, 16, { duration: 380 });
-                                }
-                              }}
-                              className="group relative flex w-full cursor-pointer flex-col rounded-2xl border border-border bg-background p-3.5 text-left transition-all hover:border-accent hover:shadow-xs"
-                            >
-                              <span
-                                className="absolute top-3.5 -left-[33px] grid size-6 place-items-center rounded-full font-mono text-[11px] font-bold text-primary-foreground shadow-xs"
-                                style={{ backgroundColor: activeColor }}
-                              >
-                                {stop.num}
-                              </span>
-                              <div className="text-sm font-bold text-foreground group-hover:text-accent">
-                                {stop.title}
-                              </div>
-                              {stop.desc && (
-                                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                                  {stop.desc}
-                                </p>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                /* Custom Native Route Builder Tab */
-                <div className="flex flex-1 flex-col overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-background/60 px-4 py-2.5 text-xs text-muted-foreground">
-                    <span>Кликайте по карте или по меткам, чтобы добавить точки.</span>
-                    <div className="flex items-center gap-1.5">
-                      {customStops.length >= 3 && (
-                        <button
-                          type="button"
-                          onClick={optimizeCustomStops}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-accent/12 px-2.5 py-1 text-[11px] font-bold text-accent transition-colors hover:bg-accent/20"
-                        >
-                          <Sparkles className="size-3" aria-hidden="true" />
-                          <span>Оптимизировать</span>
-                        </button>
-                      )}
-                      {customStops.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setCustomStops([])}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
-                        >
-                          <Trash2 className="size-3" aria-hidden="true" />
-                          <span>Очистить</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto px-4 py-3">
-                    {customStops.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/60 px-4 py-7 text-center">
-                        <RouteIcon className="mb-2 size-7 text-accent" aria-hidden="true" />
-                        <div className="text-sm font-bold text-foreground">
-                          Соберите свой маршрут
-                        </div>
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                          Нажмите на любые точки на карте или выберите места ниже — маршрут
-                          проложится по реальным улицам и тротуарам.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col gap-2">
-                        {customStops.map((s, idx) => (
-                          <div
-                            key={s.key}
-                            className="flex items-center gap-2.5 rounded-2xl border border-border bg-background p-2.5"
-                          >
-                            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent font-mono text-[11px] font-bold text-accent-foreground">
-                              {idx + 1}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                mapInstance?.setCenter(s.coords, 16, { duration: 320 })
-                              }
-                              className="min-w-0 flex-1 cursor-pointer text-left"
-                            >
-                              <div className="truncate text-xs font-bold text-foreground">
-                                {s.title}
-                              </div>
-                              <div className="truncate text-[11px] text-muted-foreground">
-                                {s.desc}
-                              </div>
-                            </button>
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => moveCustomStop(s.key, -1)}
-                                aria-label="Поднять точку выше"
-                                className="grid size-7 cursor-pointer place-items-center rounded-lg border border-border bg-card text-foreground disabled:opacity-30"
-                              >
-                                <ArrowUp className="size-3" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === customStops.length - 1}
-                                onClick={() => moveCustomStop(s.key, 1)}
-                                aria-label="Опустить точку ниже"
-                                className="grid size-7 cursor-pointer place-items-center rounded-lg border border-border bg-card text-foreground disabled:opacity-30"
-                              >
-                                <ArrowDown className="size-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => removeCustomStop(s.key)}
-                                aria-label="Удалить точку"
-                                className="grid size-7 cursor-pointer place-items-center rounded-lg border border-border bg-card text-accent hover:border-accent"
-                              >
-                                <Trash2 className="size-3" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Quick-add popular cultural places */}
-                    {places.length > 0 && (
-                      <div className="mt-4 border-t border-border/70 pt-3">
-                        <div className="mb-2 font-mono text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-                          Быстро добавить место
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {places.slice(0, 8).map((p) => (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => addPlaceToCustomRoute(p)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:border-accent hover:text-accent"
-                            >
-                              <Plus className="size-3" aria-hidden="true" />
-                              <span className="max-w-[150px] truncate">
-                                {p.shortTitle || p.title}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
+              {/* Route selector pills if multiple published routes exist */}
+              {availableRoutes.length > 1 && (
+                <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-border/70 px-4 py-2.5">
+                  {availableRoutes.map((r) => {
+                    const isSelected =
+                      route?.id === r.id || (route as CulturalRouteDto)?.slug === r.slug;
+                    return (
+                      <button
+                        key={r.slug}
+                        type="button"
+                        onClick={() => setRoute(r)}
+                        className={`shrink-0 cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                          isSelected
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-border bg-background text-foreground hover:border-foreground/50'
+                        }`}
+                      >
+                        {r.title}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
+
+              <div className="flex flex-wrap gap-2 border-b border-border/70 px-4 py-2.5">
+                {route?.audience && (
+                  <span className="rounded-full bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground">
+                    {route.audience}
+                  </span>
+                )}
+                {route?.duration && (
+                  <span className="rounded-full border border-border bg-background px-3 py-1 font-mono text-xs font-medium text-foreground">
+                    {route.duration}
+                  </span>
+                )}
+                {route?.budget && (
+                  <span className="rounded-full border border-border bg-background px-3 py-1 text-xs font-medium text-muted-foreground">
+                    {route.budget}
+                  </span>
+                )}
+              </div>
+
+              <div ref={routeScrollRef} className="relative flex-1 overflow-y-auto px-4 py-4">
+                <div className="relative pl-8">
+                  <ScrollJourneyLine containerRef={routeScrollRef} accentColor={activeColor} />
+
+                  <div className="flex flex-col gap-3">
+                    {route?.stops.map((stop) => {
+                      const directCoords = (stop as { coords?: LatLon | null }).coords;
+                      const linkedPlace = stop.placeId
+                        ? places.find((p) => p.id === stop.placeId)
+                        : undefined;
+                      const targetCoords = directCoords ?? linkedPlace?.coords ?? null;
+                      return (
+                        <button
+                          key={stop.num}
+                          type="button"
+                          onClick={() => {
+                            if (linkedPlace) {
+                              selectPlace(linkedPlace.id);
+                            }
+                            if (targetCoords) {
+                              mapInstance?.setCenter(targetCoords, 16, { duration: 380 });
+                            }
+                          }}
+                          className="group relative flex w-full cursor-pointer flex-col rounded-2xl border border-border bg-background p-3.5 text-left transition-all hover:border-accent hover:shadow-xs"
+                        >
+                          <span
+                            className="absolute top-3.5 -left-[33px] grid size-6 place-items-center rounded-full font-mono text-[11px] font-bold text-primary-foreground shadow-xs"
+                            style={{ backgroundColor: activeColor }}
+                          >
+                            {stop.num}
+                          </span>
+                          <div className="text-sm font-bold text-foreground group-hover:text-accent">
+                            {stop.title}
+                          </div>
+                          {stop.desc && (
+                            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                              {stop.desc}
+                            </p>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </motion.aside>
           )}
         </AnimatePresence>
@@ -1524,104 +1528,136 @@ export function MapPage() {
                 </div>
               </div>
 
-              <AnimatePresence initial={false}>
-                {sheetMode !== 'collapsed' && (
-                  <motion.div
-                    key={sheetMode}
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: reduced ? 0 : 0.24 }}
-                    className="max-h-[62dvh] overflow-y-auto border-t border-border/80 px-3.5 pt-3 pb-4"
-                  >
-                    {sheetMode === 'detail' && currentPlace ? (
-                      <div className="flex flex-col gap-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSheetMode('list')}
-                            className="inline-flex min-h-[40px] cursor-pointer items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
-                          >
-                            <ChevronLeft className="size-4" />
-                            <span>Все места</span>
-                          </button>
+              {sheetMode !== 'collapsed' && (
+                <div className="max-h-[62dvh] overflow-y-auto border-t border-border/80 px-3.5 pt-3 pb-4">
+                  {sheetMode === 'detail' && currentPlace ? (
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSheetMode('list')}
+                          className="inline-flex min-h-[40px] cursor-pointer items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                        >
+                          <ChevronLeft className="size-4" />
+                          <span>Все места</span>
+                        </button>
 
-                          <span
-                            className={`rounded-full px-2.5 py-1 font-mono text-xs font-semibold ${
-                              isHistory ? 'bg-accent/12 text-accent' : 'bg-muted text-foreground'
-                            }`}
-                          >
-                            {layerData?.badge || (isHistory ? 'Что было раньше' : 'Сегодня · 2027')}
-                          </span>
-                        </div>
-
-                        {hasAnyImg && activeImgSrc && (
-                          <div className="aspect-[16/9] overflow-hidden rounded-2xl border border-border bg-muted">
-                            <img
-                              key={`mob-${currentPlace.id}-${currentLayer}`}
-                              src={activeImgSrc}
-                              alt={`${currentPlace.title} — ${isHistory ? 'архив' : 'сегодня'}`}
-                              decoding="async"
-                              style={
-                                useSyntheticSepia
-                                  ? { filter: 'sepia(0.88) contrast(1.06) brightness(0.92)' }
-                                  : undefined
-                              }
-                              className="size-full object-cover"
-                            />
-                          </div>
-                        )}
-
-                        <div>
-                          <h2 className="font-display text-2xl leading-tight font-semibold text-foreground">
-                            {currentPlace.title}
-                          </h2>
-                          <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-                            {currentPlace.address}
-                          </div>
-                          <p className="mt-2 text-xs leading-relaxed text-foreground/85">
-                            {layerData?.desc || ''}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setStoryMounted(true);
-                              setStoryOpen(true);
-                            }}
-                            className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-bold text-primary-foreground"
-                            style={{ backgroundColor: activeColor }}
-                          >
-                            <BookOpen className="size-3.5" />
-                            <span>Читать историю</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleFavoriteClick(currentPlace.id)}
-                            aria-label="Избранное"
-                            className={`grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border ${
-                              favorites.includes(currentPlace.id)
-                                ? 'border-accent bg-accent/10 text-accent'
-                                : 'border-border bg-background text-foreground'
-                            }`}
-                          >
-                            <Heart
-                              className={`size-4 ${favorites.includes(currentPlace.id) ? 'fill-current' : ''}`}
-                            />
-                          </button>
-                        </div>
+                        <span
+                          className={`rounded-full px-2.5 py-1 font-mono text-xs font-semibold ${
+                            isHistory ? 'bg-accent/12 text-accent' : 'bg-muted text-foreground'
+                          }`}
+                        >
+                          {layerData?.badge || (isHistory ? 'Что было раньше' : 'Сегодня · 2027')}
+                        </span>
                       </div>
-                    ) : (
-                      <div className="flex flex-col gap-3">
-                        <EraTimelineScrubber
-                          currentLayer={currentLayer}
-                          onSelectLayer={setLayer}
-                          compact
-                        />
 
-                        <div className="relative">
+                      {hasAnyImg && activeImgSrc && (
+                        <div className="aspect-[16/9] overflow-hidden rounded-2xl border border-border bg-muted">
+                          <img
+                            key={`mob-${currentPlace.id}-${currentLayer}`}
+                            src={activeImgSrc}
+                            alt={`${currentPlace.title} — ${isHistory ? 'архив' : 'сегодня'}`}
+                            decoding="async"
+                            style={
+                              useSyntheticSepia
+                                ? { filter: 'sepia(0.88) contrast(1.06) brightness(0.92)' }
+                                : undefined
+                            }
+                            className="size-full object-cover"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <h2 className="font-display text-2xl leading-tight font-semibold text-foreground">
+                          {currentPlace.title}
+                        </h2>
+                        <div className="mt-1 font-mono text-[11px] text-muted-foreground">
+                          {currentPlace.address}
+                        </div>
+                        <p className="mt-2 text-xs leading-relaxed text-foreground/85">
+                          {layerData?.desc || ''}
+                        </p>
+                      </div>
+
+                      {isNavigatingToCurrent && navRouteResult && navRouteResult.distanceMeters > 0 && (
+                        <div className="flex items-center justify-between rounded-2xl border border-accent/35 bg-background px-3 py-2 text-xs">
+                          <span className="font-mono font-bold text-foreground">
+                            {formatDistanceRu(navRouteResult.distanceMeters)} · ~
+                            {formatDurationRu(navRouteResult.durationSeconds)}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNavMode((m) => (m === 'pedestrian' ? 'auto' : 'pedestrian'))
+                              }
+                              className="cursor-pointer rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold"
+                            >
+                              {navMode === 'pedestrian' ? 'Пешком' : 'На авто'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={clearUserNavigation}
+                              className="cursor-pointer text-[11px] text-muted-foreground"
+                            >
+                              Сброс
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStoryMounted(true);
+                            setStoryOpen(true);
+                          }}
+                          className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-bold text-primary-foreground"
+                          style={{ backgroundColor: activeColor }}
+                        >
+                          <BookOpen className="size-3.5" />
+                          <span>Читать историю</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleFavorite(currentPlace.id)}
+                          aria-label="Избранное"
+                          className={`grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border ${
+                            favorites.includes(currentPlace.id)
+                              ? 'border-accent bg-accent/10 text-accent'
+                              : 'border-border bg-background text-foreground'
+                          }`}
+                        >
+                          <Heart
+                            className={`size-4 ${favorites.includes(currentPlace.id) ? 'fill-current' : ''}`}
+                          />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={locatingUser}
+                        onClick={() => startRouteFromMyLocation(currentPlace)}
+                        className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-accent/40 bg-accent/8 px-4 py-2 text-xs font-bold text-accent"
+                      >
+                        <Navigation className="size-3.5" />
+                        <span>
+                          {locatingUser ? 'Ищем ваше местоположение…' : 'Построить маршрут от меня'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      <EraTimelineScrubber
+                        currentLayer={currentLayer}
+                        onSelectLayer={setLayer}
+                        compact
+                      />
+
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
                           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
                           <input
                             type="text"
@@ -1631,98 +1667,101 @@ export function MapPage() {
                             className="min-h-[44px] w-full rounded-xl border border-border bg-background py-2 pr-3 pl-9 text-base text-foreground sm:text-sm"
                           />
                         </div>
-
-                        <div className="flex flex-wrap gap-1.5">
-                          {MAP_FILTERS.map((f) => (
-                            <button
-                              key={f.value}
-                              type="button"
-                              onClick={() => setFilter(f.value)}
-                              className={`min-h-[38px] cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold ${
-                                activeFilter === f.value
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-border bg-background text-foreground'
-                              }`}
-                            >
-                              {f.label}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="flex flex-col gap-1.5">
-                          {displayedPlaces.map((place) => (
-                            <button
-                              key={place.id}
-                              type="button"
-                              onClick={() => {
-                                handleSelectPlace(place);
-                                setSheetMode('detail');
-                              }}
-                              className="flex min-h-[52px] w-full cursor-pointer items-center gap-3 rounded-2xl border border-border/70 bg-background p-2.5 text-left"
-                            >
-                              <img
-                                src={getMarkerIcon(place.category)}
-                                alt=""
-                                width={32}
-                                height={32}
-                                decoding="async"
-                                className="size-8 shrink-0"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-xs font-bold text-foreground">
-                                  {place.shortTitle || place.title}
-                                </div>
-                                <div className="truncate text-[11px] text-muted-foreground">
-                                  {place.address}
-                                </div>
-                              </div>
-                              <Layers className="size-3.5 shrink-0 text-muted-foreground" />
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSheetMode('collapsed');
-                              setRouteTab('curated');
-                              setRouteOpen(true);
-                            }}
-                            className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-1.5 rounded-2xl bg-primary px-3 py-2.5 text-xs font-bold text-primary-foreground"
-                          >
-                            <RouteIcon className="size-4" />
-                            <span>Маршруты</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSheetMode('collapsed');
-                              setRouteTab('builder');
-                              setRouteOpen(true);
-                            }}
-                            className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-border bg-background px-3 py-2.5 text-xs font-bold text-foreground"
-                          >
-                            <Sparkles className="size-4 text-accent" />
-                            <span>Свой маршрут</span>
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setGuideOpen(true)}
+                          aria-label="Инструкция по карте"
+                          className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-semibold text-foreground"
+                        >
+                          <HelpCircle className="size-4 text-accent" />
+                          <span>Инструкция</span>
+                        </button>
                       </div>
-                    )}
-                  </motion.div>
-                )}
-              </AnimatePresence>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {MAP_FILTERS.map((f) => (
+                          <button
+                            key={f.value}
+                            type="button"
+                            onClick={() => setFilter(f.value)}
+                            className={`min-h-[38px] cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold ${
+                              activeFilter === f.value
+                                ? 'border-primary bg-primary text-primary-foreground'
+                                : 'border-border bg-background text-foreground'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        {displayedPlaces.map((place) => (
+                          <button
+                            key={place.id}
+                            type="button"
+                            onClick={() => {
+                              handleSelectPlace(place);
+                              setSheetMode('detail');
+                            }}
+                            className="flex min-h-[52px] w-full cursor-pointer items-center gap-3 rounded-2xl border border-border/70 bg-background p-2.5 text-left"
+                          >
+                            <img
+                              src={getMarkerIcon(place.category)}
+                              alt=""
+                              width={32}
+                              height={32}
+                              decoding="async"
+                              className="size-8 shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-bold text-foreground">
+                                {place.shortTitle || place.title}
+                              </div>
+                              <div className="truncate text-[11px] text-muted-foreground">
+                                {place.address}
+                              </div>
+                            </div>
+                            <Layers className="size-3.5 shrink-0 text-muted-foreground" />
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearUserNavigation();
+                          setSheetMode('collapsed');
+                          if (featuredRoute) setRoute(featuredRoute);
+                          setRouteOpen(true);
+                        }}
+                        className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-between rounded-2xl bg-primary px-4 py-2.5 text-xs font-bold text-primary-foreground"
+                      >
+                        <span className="flex items-center gap-2">
+                          <RouteIcon className="size-4" />
+                          <span>Готовые маршруты ({availableRoutes.length})</span>
+                        </span>
+                        <ArrowRight className="size-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </motion.section>
           </div>
         )}
 
-        {/* 8. Lazy-loaded StoryDrawer */}
+        {/* 8. First-visit & reopenable Map Guide Modal */}
+        <MapGuideModal open={guideOpen} onClose={closeGuide} />
+
+        {/* 9. Lazy-loaded StoryDrawer (instant crisp open, zero gimmicky animation) */}
         {storyMounted && (
           <Suspense fallback={null}>
             <StoryDrawer
               place={currentPlace}
               open={storyOpen}
               onClose={() => setStoryOpen(false)}
+              onRouteFromMe={(place) => startRouteFromMyLocation(place)}
             />
           </Suspense>
         )}

@@ -504,24 +504,17 @@
   }
 
   /* ==========================================================================
-     Scroll-Driven Wave Hero (Past -> Present)
+     Auto-Morphing Wave Hero (Present <-> Past) + Prominent Scroll-Down Cue
      ========================================================================== */
   .home-main {
     width: 100%;
   }
 
-  .hero-runway {
+  .hero-stage {
     position: relative;
     width: 100%;
-    height: 240svh;
-    background-color: var(--paper-ink);
-  }
-
-  .hero-sticky {
-    position: sticky;
-    top: 0;
-    width: 100%;
     height: 100svh;
+    min-height: 600px;
     overflow: hidden;
     contain: layout paint;
     background-color: var(--paper-ink);
@@ -642,14 +635,108 @@
     height: 16px;
   }
 
+  .hero-bottom-area {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+  }
+
+  .hero-down-cue {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 20px;
+    border: none;
+    background: transparent;
+    color: var(--paper-on-dark);
+    cursor: pointer;
+    transition: opacity 180ms ease;
+  }
+
+  .hero-down-cue:hover .hero-down-circle {
+    border-color: var(--paper-on-dark);
+    background-color: rgba(179, 38, 30, 0.85);
+  }
+
+  .hero-down-label {
+    font-family: var(--font-ui);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--paper-on-dark);
+    text-shadow: 0 2px 12px rgba(28, 26, 23, 0.72);
+    animation: hero-label-pulse 2.2s ease-in-out infinite;
+  }
+
+  .hero-down-circle {
+    display: grid;
+    place-items: center;
+    width: 60px;
+    height: 60px;
+    border-radius: 999px;
+    border: 2px solid rgba(251, 249, 244, 0.65);
+    background-color: rgba(28, 26, 23, 0.48);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+    animation: hero-arrow-bounce 1.9s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+    transition: background-color 180ms ease, border-color 180ms ease;
+    will-change: transform;
+  }
+
+  .hero-down-svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  .hero-down-chevron-top {
+    animation: hero-chevron-fade 1.9s ease-in-out infinite;
+  }
+
+  .hero-down-chevron-bottom {
+    animation: hero-chevron-fade 1.9s ease-in-out 0.25s infinite;
+  }
+
+  @keyframes hero-arrow-bounce {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(10px);
+    }
+  }
+
+  @keyframes hero-label-pulse {
+    0%,
+    100% {
+      opacity: 0.95;
+    }
+    50% {
+      opacity: 0.65;
+    }
+  }
+
+  @keyframes hero-chevron-fade {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
   .hero-scroll-bar {
     width: 100%;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
     gap: 14px;
-    padding-top: 16px;
+    padding-top: 14px;
     border-top: 1px solid rgba(242, 237, 227, 0.22);
   }
 
@@ -923,8 +1010,11 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .hero-runway {
-      height: 150svh;
+    .hero-down-circle,
+    .hero-down-label,
+    .hero-down-chevron-top,
+    .hero-down-chevron-bottom {
+      animation: none;
     }
   }
 }

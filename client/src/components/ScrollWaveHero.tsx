@@ -141,6 +141,29 @@ function fitCanvas(
   return false;
 }
 
+// Smooth autonomous cycle (seconds):
+//   0.0 -> 2.4s: Present (uP = 0)
+//   2.4 -> 5.4s: Organic wave morph Present -> Past (0 -> 1)
+//   5.4 -> 7.8s: Past (uP = 1)
+//   7.8 -> 10.8s: Organic wave morph Past -> Present (1 -> 0)
+const HOLD_SEC = 2.4;
+const MORPH_SEC = 3.0;
+const CYCLE_SEC = (HOLD_SEC + MORPH_SEC) * 2;
+
+function easeInOutSine(t: number): number {
+  return 0.5 - 0.5 * Math.cos(Math.PI * t);
+}
+
+function computeCycleProgress(elapsedSec: number): number {
+  const t = ((elapsedSec % CYCLE_SEC) + CYCLE_SEC) % CYCLE_SEC;
+  if (t < HOLD_SEC) return 0;
+  if (t < HOLD_SEC + MORPH_SEC) {
+    return easeInOutSine((t - HOLD_SEC) / MORPH_SEC);
+  }
+  if (t < HOLD_SEC * 2 + MORPH_SEC) return 1;
+  return 1 - easeInOutSine((t - (HOLD_SEC * 2 + MORPH_SEC)) / MORPH_SEC);
+}
+
 const VERTEX = `#version 300 es
 in vec2 aPos;
 out vec2 vUv;
@@ -149,9 +172,7 @@ void main() {
   gl_Position = vec4(aPos.x * 2.0 - 1.0, 1.0 - aPos.y * 2.0, 0.0, 1.0);
 }`;
 
-/* Subtle seamless wave transition driven by scroll progress (uP: 0 -> 1).
-   A whisper-soft organic wave rises silently across the frame, gently refracting pixels
-   right along the dissolving frontier so the archival photo shimmers into today's city. */
+/* Autonomous organic wave crossfade (uP: 0 <-> 1) between modern and archival Chelyabinsk */
 const FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -195,7 +216,6 @@ void main() {
   vec2 uv = vUv;
   float p = clamp(uP, 0.0, 1.0);
 
-  // Fast-path when hero is at rest (0% or 100%): single texture fetch, zero noise ALU
   if (p <= 0.0005) {
     outColor = texture(uFrom, cover(uv, uBox, uFromSize));
     return;
@@ -205,12 +225,9 @@ void main() {
     return;
   }
 
-  // Wave sweeps smoothly from bottom to top as user scrolls down
   float front = mix(1.30, -0.30, p);
   float distToFront = uv.y - front;
 
-  // Outside the organic wave envelope (|organic + ripple| <= 0.121, smoothstep radius 0.24,
-  // shimmer band < 0.002 beyond 0.54): skip fbm/trig and sample only the visible texture
   if (distToFront < -0.54) {
     vec2 uvAOnly = (uv - 0.5) / (1.0 + 0.025 * p) + 0.5;
     outColor = texture(uFrom, cover(uvAOnly, uBox, uFromSize));
@@ -225,19 +242,16 @@ void main() {
   float aspect = uBox.x / max(1.0, uBox.y);
   vec2 sq = uv * vec2(aspect, 1.0);
 
-  // Subtle multi-layered wave undulation
   float organic = (fbm(sq * 1.9 + vec2(p * 0.35, -p * 0.55)) - 0.5) * 0.15;
   float ripple = sin(uv.x * 4.2 + p * 3.6) * 0.032 + sin(uv.x * 8.4 - p * 2.2) * 0.014;
   float waveCoord = uv.y + organic + ripple;
 
   float mask = smoothstep(front - 0.24, front + 0.24, waveCoord);
 
-  // Whisper-subtle shimmer refraction strictly along the moving frontier
   float band = exp(-pow((waveCoord - front) / 0.16, 2.0)) * sin(p * PI);
   float angle = (organic + ripple) * 8.0;
   vec2 shift = vec2(cos(angle), sin(angle)) * 0.018 * band;
 
-  // Very gentle depth drift as eras morph
   vec2 uvA = (uv - 0.5) / (1.0 + 0.025 * p) + 0.5 + shift;
   vec2 uvB = (uv - 0.5) / (1.0 + 0.025 * (1.0 - p)) + 0.5 - shift;
 
@@ -259,7 +273,7 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
   onOpenMap: () => void;
   onOpenMapHover?: () => void;
 }) {
-  const runwayRef = useRef<HTMLElement>(null);
+  const heroRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const progressBarRef = useRef<HTMLSpanElement>(null);
   const fallbackPastRef = useRef<HTMLImageElement>(null);
@@ -268,32 +282,15 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
   const [restored, setRestored] = useState(0);
 
   useEffect(() => {
-    const runway = runwayRef.current;
+    const heroEl = heroRef.current;
     const canvas = canvasRef.current;
-    if (!runway || !canvas) return;
+    if (!heroEl || !canvas) return;
 
     const reduced = prefersReducedMotion();
     const gl = reduced ? null : getGL(canvas);
 
-    // Cache runway geometry on mount & resize (never inside rAF — smooth-motion-director)
-    let runwayTop = 0;
-    let scrollable = 1;
-    const measureRunway = () => {
-      const rect = runway.getBoundingClientRect();
-      runwayTop = rect.top + window.scrollY;
-      scrollable = Math.max(1, runway.offsetHeight - window.innerHeight);
-    };
-    measureRunway();
-
-    const computeTarget = () => {
-      const scrolled = window.scrollY - runwayTop;
-      return Math.max(0, Math.min(1, scrolled / scrollable));
-    };
-
-    let targetP = computeTarget();
-    let currentP = targetP;
-    let lastEra: 'present' | 'past' = currentP >= 0.5 ? 'past' : 'present';
-    setEra(lastEra);
+    let lastEra: 'present' | 'past' = 'present';
+    setEra('present');
 
     const updateBar = (p: number) => {
       if (progressBarRef.current) {
@@ -305,31 +302,64 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
         setEra(nextEra);
       }
     };
-    updateBar(currentP);
+    updateBar(0);
 
-    // Reduced-motion or non-WebGL2 clean CSS crossfade fallback (zero React re-renders on scroll)
+    // Non-WebGL2 or reduced-motion fallback
     if (!gl) {
       setPlainFallback(true);
-      const applyFallbackOpacity = (p: number) => {
+      if (reduced) {
+        if (fallbackPastRef.current) fallbackPastRef.current.style.opacity = '0';
+        return;
+      }
+
+      let rafId = 0;
+      let onScreen = true;
+      let elapsedSec = 0;
+      let lastNow = 0;
+
+      const tickFallback = (now: number) => {
+        if (lastNow) {
+          elapsedSec += Math.min(0.05, (now - lastNow) / 1000);
+        }
+        lastNow = now;
+        const p = computeCycleProgress(elapsedSec);
         if (fallbackPastRef.current) {
           fallbackPastRef.current.style.opacity = String(p);
         }
-      };
-      requestAnimationFrame(() => applyFallbackOpacity(targetP));
-      const onScrollFallback = () => {
-        const p = computeTarget();
         updateBar(p);
-        applyFallbackOpacity(p);
+        if (onScreen && !document.hidden) {
+          rafId = requestAnimationFrame(tickFallback);
+        } else {
+          rafId = 0;
+          lastNow = 0;
+        }
       };
-      const onResizeFallback = () => {
-        measureRunway();
-        onScrollFallback();
+
+      const wakeFallback = () => {
+        if (!rafId && onScreen && !document.hidden) {
+          rafId = requestAnimationFrame(tickFallback);
+        }
       };
-      window.addEventListener('scroll', onScrollFallback, { passive: true });
-      window.addEventListener('resize', onResizeFallback, { passive: true });
+
+      const io = new IntersectionObserver(
+        ([entry]) => {
+          onScreen = entry.isIntersecting;
+          if (onScreen) wakeFallback();
+        },
+        { threshold: 0.01 },
+      );
+      io.observe(heroEl);
+
+      const onVis = () => {
+        if (!document.hidden) wakeFallback();
+      };
+      document.addEventListener('visibilitychange', onVis);
+      wakeFallback();
+
       return () => {
-        window.removeEventListener('scroll', onScrollFallback);
-        window.removeEventListener('resize', onResizeFallback);
+        cancelAnimationFrame(rafId);
+        io.disconnect();
+        document.removeEventListener('visibilitychange', onVis);
       };
     }
 
@@ -345,8 +375,6 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
     canvas.addEventListener('webglcontextlost', onLost);
     canvas.addEventListener('webglcontextrestored', onRestored);
 
-    // Hardware GPUs render at crisp <=1.25 DPR (capped to 1920x1080 matching source photography);
-    // software rasterizers (e.g. SwiftShader when browser HW accel is disabled) drop to 960x540
     const softRenderer = isSoftwareWebGL(gl);
     const maxDpr = softRenderer ? 0.65 : 1.25;
     const maxW = softRenderer ? 960 : 1920;
@@ -356,7 +384,11 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
     gl.bindVertexArray(vao);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]), gl.STATIC_DRAW);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]),
+      gl.STATIC_DRAW,
+    );
     const aPos = gl.getAttribLocation(program.program, 'aPos');
     gl.enableVertexAttribArray(aPos);
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
@@ -374,6 +406,8 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
     let rafId = 0;
     let resizeRafId = 0;
     let lastNow = 0;
+    let elapsedSec = 0;
+    let currentP = 0;
     let lastDrawnP = -1;
 
     const syncViewport = () => {
@@ -410,25 +444,19 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
     const photoPast = loadPhoto(gl, PAST_SRC, bindPhotosAndDraw);
     const photoPresent = loadPhoto(gl, PRESENT_SRC, bindPhotosAndDraw);
 
-    // Initial viewport + texture setup once outside rAF (zero per-frame layout reflow)
     syncViewport();
     bindPhotosAndDraw();
 
     const tick = (now: number) => {
-      const dt = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 1 / 60;
-      lastNow = now;
-      const diff = targetP - currentP;
-      if (Math.abs(diff) < 0.0015) {
-        currentP = targetP;
-        draw(true);
-        updateBar(currentP);
-        rafId = 0;
-        lastNow = 0;
-        return;
+      if (lastNow) {
+        elapsedSec += Math.min(0.05, (now - lastNow) / 1000);
       }
-      currentP += diff * Math.min(1, dt * 8.5);
+      lastNow = now;
+
+      currentP = computeCycleProgress(elapsedSec);
       draw();
       updateBar(currentP);
+
       if (onScreen && !document.hidden) {
         rafId = requestAnimationFrame(tick);
       } else {
@@ -443,18 +471,11 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
       }
     };
 
-    const onScroll = () => {
-      targetP = computeTarget();
-      wake();
-    };
-
     const onResize = () => {
       if (resizeRafId) return;
       resizeRafId = requestAnimationFrame(() => {
         resizeRafId = 0;
-        measureRunway();
         syncViewport();
-        targetP = computeTarget();
         draw(true);
         wake();
       });
@@ -474,21 +495,20 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
       },
       { threshold: 0.01 },
     );
-    io.observe(runway);
+    io.observe(heroEl);
 
     const ro = new ResizeObserver(onResize);
     ro.observe(canvas);
 
-    window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
+    wake();
 
     return () => {
       cancelAnimationFrame(rafId);
       cancelAnimationFrame(resizeRafId);
       io.disconnect();
       ro.disconnect();
-      window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
       canvas.removeEventListener('webglcontextlost', onLost);
@@ -503,114 +523,129 @@ export const ScrollWaveHero = memo(function ScrollWaveHero({
     };
   }, [restored]);
 
-  const handleScrollToEra = () => {
-    const runway = runwayRef.current;
-    if (!runway) return;
-    const targetY = era === 'present' ? runway.offsetHeight - window.innerHeight : 0;
+  const handleScrollDown = () => {
+    const target = document.getElementById('home-below');
+    if (target) {
+      target.scrollIntoView({
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'start',
+      });
+      return;
+    }
     window.scrollTo({
-      top: Math.max(0, targetY),
+      top: window.innerHeight,
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     });
   };
 
   return (
     <section
-      ref={runwayRef}
-      className="hero-runway"
-      aria-label="Переход Челябинска от современности к историческому архиву"
+      ref={heroRef}
+      className="hero-stage"
+      aria-label="Культурный Челябинск — автоматический переход современности и исторического архива"
     >
-      <div className="hero-sticky">
-        <canvas
-          ref={canvasRef}
-          aria-hidden="true"
-          className={`hero-canvas ${plainFallback ? 'hero-hidden' : ''}`}
-        />
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className={`hero-canvas ${plainFallback ? 'hero-hidden' : ''}`}
+      />
 
-        {plainFallback && (
-          <div className="hero-fallback-stack" aria-hidden="true">
-            <img
-              src={PRESENT_SRC}
-              alt=""
-              width={1024}
-              height={704}
-              fetchPriority="high"
-              className="hero-fallback-img"
-            />
-            <img
-              ref={fallbackPastRef}
-              src={PAST_SRC}
-              alt=""
-              width={800}
-              height={533}
-              decoding="async"
-              className="hero-fallback-img"
-              style={{ opacity: 0 }}
-            />
-          </div>
-        )}
+      {plainFallback && (
+        <div className="hero-fallback-stack" aria-hidden="true">
+          <img
+            src={PRESENT_SRC}
+            alt=""
+            width={1024}
+            height={704}
+            fetchPriority="high"
+            className="hero-fallback-img"
+          />
+          <img
+            ref={fallbackPastRef}
+            src={PAST_SRC}
+            alt=""
+            width={800}
+            height={533}
+            decoding="async"
+            className="hero-fallback-img"
+            style={{ opacity: 0 }}
+          />
+        </div>
+      )}
 
-        {/* Editorial darkening scrim so left typography holds >11:1 contrast */}
-        <div className="hero-scrim" aria-hidden="true" />
+      {/* Editorial darkening scrim so typography holds >11:1 contrast */}
+      <div className="hero-scrim" aria-hidden="true" />
 
-        <div className="hero-inner">
-          <div className="hero-copy">
-            <h1 className="hero-title tabular-nums">Культурный Челябинск — 2027</h1>
-            <p className="hero-tagline">Челябинск — это не только про заводы</p>
-            <button
-              type="button"
-              className="hero-cta"
-              onMouseEnter={onOpenMapHover}
-              onFocus={onOpenMapHover}
-              onClick={onOpenMap}
-            >
-              Открыть карту
-              <svg aria-hidden="true" viewBox="0 0 16 16" className="hero-cta-arrow">
+      <div className="hero-inner">
+        <div className="hero-copy">
+          <h1 className="hero-title tabular-nums">Культурный Челябинск — 2027</h1>
+          <p className="hero-tagline">Челябинск — это не только про заводы</p>
+          <button
+            type="button"
+            className="hero-cta"
+            onMouseEnter={onOpenMapHover}
+            onFocus={onOpenMapHover}
+            onClick={onOpenMap}
+          >
+            Открыть карту
+            <svg aria-hidden="true" viewBox="0 0 16 16" className="hero-cta-arrow">
+              <path
+                d="M3 8h10M9 4l4 4-4 4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+
+        {/* Bottom bar: live auto-morph era status + prominent animated scroll-down cue */}
+        <div className="hero-bottom-area">
+          <button
+            type="button"
+            className="hero-down-cue"
+            onClick={handleScrollDown}
+            aria-label="Листайте вниз, чтобы узнать больше о проекте"
+          >
+            <span className="hero-down-label">Листайте вниз</span>
+            <span className="hero-down-circle" aria-hidden="true">
+              <svg viewBox="0 0 32 32" className="hero-down-svg">
                 <path
-                  d="M3 8h10M9 4l4 4-4 4"
+                  d="M7 9l9 9 9-9"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.5"
+                  strokeWidth="2.4"
                   strokeLinecap="round"
                   strokeLinejoin="round"
+                  className="hero-down-chevron-top"
+                />
+                <path
+                  d="M7 17l9 9 9-9"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="hero-down-chevron-bottom"
                 />
               </svg>
-            </button>
-          </div>
+            </span>
+          </button>
 
           <div className="hero-scroll-bar">
-            <div className="hero-progress-wrap">
+            <div className="hero-progress-wrap" aria-live="off">
               <span className={`hero-epoch-label ${era === 'present' ? 'is-active' : ''}`}>
-                Настоящее
+                Настоящее · 2027
               </span>
               <span className="hero-progress-track" aria-hidden="true">
                 <span ref={progressBarRef} className="hero-progress-fill" />
               </span>
               <span className={`hero-epoch-label ${era === 'past' ? 'is-active' : ''}`}>
-                Прошлое
+                Исторический архив
               </span>
             </div>
-
-            <button
-              type="button"
-              className="hero-scroll-hint"
-              onClick={handleScrollToEra}
-            >
-              <span>{era === 'present' ? 'Листайте вниз' : 'Вернуться к настоящему'}</span>
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 16 16"
-                className={`hero-scroll-arrow ${era === 'past' ? 'is-up' : ''}`}
-              >
-                <path
-                  d="M8 3v10M4 9l4 4 4-4"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
           </div>
         </div>
       </div>

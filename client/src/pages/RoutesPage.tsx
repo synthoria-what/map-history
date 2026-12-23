@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Compass, Heart, Landmark, Route as RouteIcon, Users } from 'lucide-react';
+import { ArrowRight, Compass, Heart, Landmark, Users } from 'lucide-react';
 import { api, type CulturalRouteDto } from '@/api';
 
 const AUDIENCES = [
@@ -120,8 +120,8 @@ export function RoutesPage() {
         <header className="page-header">
           <h1 className="page-title">Культурные маршруты</h1>
           <p className="page-subtitle">
-            Подборки мест и событий для прогулки по Челябинску — выберите готовый маршрут или
-            соберите собственный на карте
+            Готовые подборки мест и прогулок по Челябинску — выберите формат и откройте маршрут на
+            карте
           </p>
         </header>
 
@@ -137,7 +137,7 @@ export function RoutesPage() {
               Маршруты пока не добавлены
             </p>
             <p className="mt-2 text-sm text-muted-foreground">
-              Администратор может создать маршрут в панели управления.
+              Готовые маршруты появятся здесь после публикации в панели управления.
             </p>
           </div>
         ) : (
@@ -201,7 +201,7 @@ export function RoutesPage() {
                 className="route-preview-section"
                 aria-label="Предпросмотр выбранного маршрута"
               >
-                <div className="section-label">Маршрут</div>
+                <div className="section-label">Готовый маршрут</div>
                 <div className="route-preview-card">
                   <div className="route-preview-info">
                     <span className="route-audience-badge">
@@ -232,25 +232,14 @@ export function RoutesPage() {
                       <p className="route-preview-desc">{activeRoute.description}</p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        className="card-action"
-                        onClick={() => handleOpen(activeRoute)}
-                      >
-                        <span>Открыть маршрут на карте</span>
-                        <ArrowRight className="size-4" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn-secondary inline-flex items-center gap-2"
-                        onClick={() => navigate('/map', { state: { openCustomRoute: true } })}
-                      >
-                        <RouteIcon className="size-4" aria-hidden="true" />
-                        <span>Собрать свой маршрут</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      className="card-action"
+                      onClick={() => handleOpen(activeRoute)}
+                    >
+                      <span>Открыть маршрут на карте</span>
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </button>
                   </div>
 
                   <div className="route-stops-preview">
